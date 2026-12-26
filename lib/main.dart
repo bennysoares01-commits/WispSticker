@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
-import 'dart:math';
+import 'dart:math' as math;
+import 'dart:typed_data';
 import 'dart:ui' as ui;
 import 'package:crypto/crypto.dart';
 import 'package:flutter/material.dart';
@@ -75,7 +76,7 @@ class LocalAccount {
   static Future<void> create(String email, String password) async {
     final p = await SharedPreferences.getInstance();
     final all = await _all(p);
-    final rnd = Random.secure();
+    final rnd = math.Random.secure();
     final salt = base64Encode(List<int>.generate(16, (_) => rnd.nextInt(256)));
     all[email] = {'salt': salt, 'hash': _hash(salt, password), 'createdAt': DateTime.now().millisecondsSinceEpoch};
     await p.setString('localAccounts', jsonEncode(all));
@@ -631,9 +632,9 @@ Future<List<int>> _photoSquarePng(String source, {bool whiteOutline = true}) asy
   final img = frame.image;
   const size = 512.0;
   final margin = whiteOutline ? 26.0 : 6.0;
-  final scale = math.min((size - margin * 2) / img.width, (size - margin * 2) / img.height);
-  final w = img.width * scale;
-  final h = img.height * scale;
+  final double scale = math.min((size - margin * 2) / img.width, (size - margin * 2) / img.height);
+  final double w = img.width * scale;
+  final double h = img.height * scale;
   final dst = Rect.fromLTWH((size - w) / 2, (size - h) / 2, w, h);
   final src = Rect.fromLTWH(0, 0, img.width.toDouble(), img.height.toDouble());
   final recorder = ui.PictureRecorder();

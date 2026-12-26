@@ -1,6 +1,6 @@
 # WispSticker
 
-Versao 0.3.0 - pacotes de figurinhas pra galera, by Benny.
+Versao 0.3.1 - pacotes de figurinhas pra galera, by Benny.
 
 App 100% no aparelho.
 Catalogo embutido com 85 pacotes e 1020 figurinhas - animes
@@ -29,7 +29,7 @@ Push pra branch main do repositorio WispSticker no GitHub; o Actions
 compila e publica o artefato WispSticker-APK. Instalar por cima
 mantem conta, pacotes criados e pacotes do dono deste aparelho.
 
-## Honestidade da v0.3
+## Honestidade da v0.3.1
 
 - Adicionar pacote usa a integracao oficial de sticker packs do
   WhatsApp Android; so o aparelho confirma no WhatsApp real.
