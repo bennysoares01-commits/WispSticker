@@ -1,0 +1,53 @@
+name: Build WispSticker APK
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+      - name: Gerar estrutura Android/iOS e aplicar o app
+        run: |
+          flutter create --platforms=android,ios --org com.benny --project-name wispsticker scaffold
+          cp -r lib/. scaffold/lib/
+          cp pubspec.yaml scaffold/pubspec.yaml
+          mkdir -p scaffold/android/app/src/main/java/com/benny/wispsticker
+          cp android-native/*.java scaffold/android/app/src/main/java/com/benny/wispsticker/
+          cp android-native/MainActivity.kt scaffold/android/app/src/main/kotlin/com/benny/wispsticker/MainActivity.kt
+          cp -r assets/icons/android/. scaffold/android/app/src/main/res/
+          cp assets/icons/ios/*.png scaffold/ios/Runner/Assets.xcassets/AppIcon.appiconset/
+          python3 - <<'PYEOF'
+          import pathlib
+          m = pathlib.Path('scaffold/android/app/src/main/AndroidManifest.xml')
+          t = m.read_text()
+          if 'usesCleartextTraffic' not in t:
+              t = t.replace('<application', '<application android:usesCleartextTraffic="true"', 1)
+          if 'android.permission.INTERNET' not in t:
+              t = t.replace('</manifest>', '    <uses-permission android:name="android.permission.INTERNET"/>\n</manifest>')
+          provider = '''        <provider
+              android:name=".StickerContentProvider"
+              android:authorities="com.benny.wispsticker.stickercontentprovider"
+              android:enabled="true"
+              android:exported="true"
+              android:readPermission="com.whatsapp.sticker.READ" />
+          '''
+          if 'StickerContentProvider' not in t:
+              t = t.replace('</application>', provider + '    </application>')
+          m.write_text(t)
+          print('manifest ok')
+          PYEOF
+          cd scaffold
+          flutter pub get
+      - name: Compilar APK
+        working-directory: scaffold
+        run: flutter build apk --release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: WispSticker-APK
+          path: scaffold/build/app/outputs/flutter-apk/app-release.apk
+          if-no-files-found: error

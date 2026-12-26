@@ -1,0 +1,1 @@
+{"main":"index.js","name":"wispsticker-server","private":true,"scripts":{"start":"node index.js"},"version":"0.2.1"}
