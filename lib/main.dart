@@ -4,24 +4,179 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 import 'package:crypto/crypto.dart';
+import 'package:ffmpeg_kit_flutter_new/ffmpeg_kit.dart';
+import 'package:ffmpeg_kit_flutter_new/ffprobe_kit.dart';
+import 'package:ffmpeg_kit_flutter_new/return_code.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
-import 'catalog.dart';
 import 'config.dart';
-import 'sticker_art.dart';
+import 'pix.dart';
 
 void main() => runApp(const WispStickerApp());
 
-const bg = Color(0xFF0B1026);
+const bg = Color(0xFF070B1F);
 const card = Color(0xFF171E42);
+const card2 = Color(0xFF1E2757);
 const blue = Color(0xFF2D9CDB);
 const purple = Color(0xFF9B51E0);
+const pink = Color(0xFFD65DB1);
+const gold = Color(0xFFFFC94D);
 
-/// Busca sem acento e sem maiuscula: "dezembro", "acai" e "naruto"
-/// acham o pacote mesmo se a pessoa digitar diferente.
+/// Fundo profissional azul/roxo com brilhos suaves, igual em todas
+/// as telas do app.
+class WispBackground extends StatelessWidget {
+  final Widget child;
+  const WispBackground({super.key, required this.child});
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      decoration: const BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [Color(0xFF0A1233), Color(0xFF120B2E), Color(0xFF070B1F)],
+        ),
+      ),
+      child: Stack(children: [
+        Positioned(
+          top: -90,
+          right: -70,
+          child: Container(
+            width: 240,
+            height: 240,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              gradient: RadialGradient(colors: [
+                purple.withValues(alpha: 0.34),
+                purple.withValues(alpha: 0),
+              ]),
+            ),
+          ),
+        ),
+        Positioned(
+          bottom: -110,
+          left: -80,
+          child: Container(
+            width: 260,
+            height: 260,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              gradient: RadialGradient(colors: [
+                blue.withValues(alpha: 0.26),
+                blue.withValues(alpha: 0),
+              ]),
+            ),
+          ),
+        ),
+        child,
+      ]),
+    );
+  }
+}
+
+/// Cartao com gradiente, borda fina e sombra.
+BoxDecoration wispCard({double radius = 22, bool premium = false}) {
+  return BoxDecoration(
+    gradient: const LinearGradient(
+      begin: Alignment.topLeft,
+      end: Alignment.bottomRight,
+      colors: [card2, card],
+    ),
+    borderRadius: BorderRadius.circular(radius),
+    border: Border.all(
+        color: premium
+            ? gold.withValues(alpha: 0.55)
+            : Colors.white.withValues(alpha: 0.08)),
+    boxShadow: [
+      BoxShadow(
+          color: Colors.black.withValues(alpha: 0.35),
+          blurRadius: 18,
+          offset: const Offset(0, 8)),
+      if (premium)
+        BoxShadow(
+            color: gold.withValues(alpha: 0.16),
+            blurRadius: 22,
+            offset: const Offset(0, 6)),
+    ],
+  );
+}
+
+Widget premiumBadge({String? label}) {
+  return Container(
+    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+    decoration: BoxDecoration(
+      gradient: const LinearGradient(colors: [Color(0xFFFFD76A), gold]),
+      borderRadius: BorderRadius.circular(999),
+      boxShadow: [
+        BoxShadow(
+            color: gold.withValues(alpha: 0.35),
+            blurRadius: 10,
+            offset: const Offset(0, 3)),
+      ],
+    ),
+    child: Row(mainAxisSize: MainAxisSize.min, children: [
+      const Icon(Icons.workspace_premium, size: 14, color: Color(0xFF4A2E00)),
+      const SizedBox(width: 4),
+      Text(label ?? 'PREMIUM',
+          style: const TextStyle(
+              color: Color(0xFF4A2E00),
+              fontSize: 11,
+              fontWeight: FontWeight.w900,
+              letterSpacing: 0.6)),
+    ]),
+  );
+}
+
+Widget sectionTitle(String title, {String? sub, IconData? icon}) {
+  return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+    Row(children: [
+      if (icon != null) ...[
+        Container(
+          padding: const EdgeInsets.all(7),
+          decoration: BoxDecoration(
+            gradient: const LinearGradient(colors: [blue, purple]),
+            borderRadius: BorderRadius.circular(10),
+          ),
+          child: Icon(icon, color: Colors.white, size: 17),
+        ),
+        const SizedBox(width: 10),
+      ],
+      Expanded(
+        child: Text(title,
+            style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w900)),
+      ),
+    ]),
+    if (sub != null) ...[
+      const SizedBox(height: 6),
+      Text(sub, style: const TextStyle(color: Colors.white60, height: 1.35)),
+    ],
+  ]);
+}
+
+/// Entrada suave dos cards.
+class RiseIn extends StatelessWidget {
+  final int index;
+  final Widget child;
+  const RiseIn({super.key, required this.index, required this.child});
+  @override
+  Widget build(BuildContext context) {
+    return TweenAnimationBuilder<double>(
+      tween: Tween(begin: 0, end: 1),
+      duration: Duration(milliseconds: 320 + (index % 8) * 45),
+      curve: Curves.easeOutCubic,
+      builder: (_, t, c) => Opacity(
+        opacity: t,
+        child: Transform.translate(offset: Offset(0, 16 * (1 - t)), child: c),
+      ),
+      child: child,
+    );
+  }
+}
+const _channel = MethodChannel('wispsticker/whatsapp');
+
 String _norm(String s) {
   var out = s.trim().toLowerCase();
   const map = {
@@ -30,6 +185,188 @@ String _norm(String s) {
   };
   map.forEach((k, v) => out = out.replaceAll(k, v));
   return out;
+}
+
+bool _isAnimatedSource(String path) {
+  final p = path.toLowerCase();
+  return p.endsWith('.gif') || p.endsWith('.mp4') || p.endsWith('.mov') ||
+      p.endsWith('.webm') || p.endsWith('.mkv') || p.endsWith('.avi') ||
+      p.endsWith('.3gp');
+}
+
+bool _isVideoSource(String path) {
+  final p = path.toLowerCase();
+  return p.endsWith('.mp4') || p.endsWith('.mov') || p.endsWith('.webm') ||
+      p.endsWith('.mkv') || p.endsWith('.avi') || p.endsWith('.3gp');
+}
+
+/// Figurinha animada compartilhada costuma vir em WebP animado:
+/// o cabecalho VP8X marca animacao e o trecho ANIM aparece no comeco.
+Future<bool> _isAnimatedWebp(String path) async {
+  if (!path.toLowerCase().endsWith('.webp')) return false;
+  try {
+    final raf = await File(path).open();
+    final head = await raf.read(1024);
+    await raf.close();
+    final text = String.fromCharCodes(head);
+    return text.contains('ANIM') ||
+        (head.length > 20 &&
+            text.substring(12, 16) == 'VP8X' &&
+            (head[20] & 0x02) != 0);
+  } catch (_) {
+    return false;
+  }
+}
+
+/// Midias recebidas pelo compartilhar do Android (ex.: segurar nas
+/// figurinhas no WhatsApp e compartilhar pro WispSticker).
+class SharedMediaBatch {
+  final int id;
+  final List<String> paths;
+  final int total;
+  const SharedMediaBatch(this.id, this.paths, this.total);
+}
+
+class SharedInbox {
+  static final ValueNotifier<SharedMediaBatch?> pending =
+      ValueNotifier<SharedMediaBatch?>(null);
+  static bool _started = false;
+  static int _lastId = 0;
+
+  static void _receive(dynamic raw) {
+    if (raw is! Map) return;
+    final id = (raw['id'] as num?)?.toInt() ?? 0;
+    if (id != 0 && id == _lastId) return;
+    if (id != 0) _lastId = id;
+    final paths = ((raw['paths'] as List?) ?? [])
+        .map((e) => e.toString())
+        .where((e) => e.isNotEmpty)
+        .take(15)
+        .toList();
+    final total = (raw['total'] as num?)?.toInt() ?? paths.length;
+    pending.value = SharedMediaBatch(id, paths, total);
+  }
+
+  static Future<void> start() async {
+    if (_started) return;
+    _started = true;
+    _channel.setMethodCallHandler((call) async {
+      if (call.method == 'sharedMedia') _receive(call.arguments);
+      return null;
+    });
+    try {
+      await _channel.invokeMethod('sharedReady');
+    } catch (_) {}
+    await refresh();
+  }
+
+  static Future<void> refresh() async {
+    try {
+      _receive(await _channel.invokeMethod('getSharedMedia'));
+    } catch (_) {
+      // Sem compartilhar pendente: segue o uso normal do app.
+    }
+  }
+}
+
+/// Pacote guardado no aparelho. As figurinhas ja ficam prontas nos
+/// arquivos internos: PNG 512 (parada) ou WebP animado 512 (gif/video),
+/// sem borda branca. Som opcional por figurinha em .opus.
+class StickerPack {
+  final String id;
+  final String name;
+  final String category;
+  final String author;
+  final List<String> files;
+  final List<String> sounds; // paralelo a files, '' = sem som
+  final bool animated;
+  final bool premium;
+  final double price; // 0 = preco geral das figurinhas premium
+  StickerPack({
+    required this.id,
+    required this.name,
+    required this.category,
+    required this.author,
+    required this.files,
+    required this.sounds,
+    required this.animated,
+    this.premium = false,
+    this.price = 0,
+  });
+  int get count => files.length;
+  bool get hasSound => sounds.any((s) => s.isNotEmpty);
+}
+
+/// Rascunho de figurinha no editor.
+class Draft {
+  String source;
+  bool animated;
+  String shape; // quadrado, inteira, circulo, coracao, estrela, arredondado
+  double zoom;
+  double offX; // -1..1
+  double offY;
+  double start; // segundos (gif/video)
+  double seconds; // duracao escolhida, maximo 10
+  String? audioPath; // audio escolhido pra essa figurinha
+  bool useVideoAudio;
+  String? thumb; // previa de video
+  Draft(this.source)
+      : animated = _isAnimatedSource(source),
+        shape = 'quadrado',
+        zoom = 1,
+        offX = 0,
+        offY = 0,
+        start = 0,
+        seconds = 5,
+        useVideoAudio = false;
+}
+
+const shapes = <String, String>{
+  'quadrado': 'Quadrado',
+  'inteira': 'Inteira',
+  'circulo': 'Circulo',
+  'coracao': 'Coracao',
+  'estrela': 'Estrela',
+  'arredondado': 'Arredondado',
+};
+
+Path shapePath(String shape, Size size) {
+  final w = size.width, h = size.height;
+  final p = Path();
+  switch (shape) {
+    case 'circulo':
+      p.addOval(Rect.fromLTWH(0, 0, w, h));
+      break;
+    case 'arredondado':
+      p.addRRect(RRect.fromRectAndRadius(
+          Rect.fromLTWH(0, 0, w, h), Radius.circular(w * 0.18)));
+      break;
+    case 'coracao':
+      p.moveTo(w * 0.5, h * 0.92);
+      p.cubicTo(w * 0.05, h * 0.62, w * 0.02, h * 0.30, w * 0.20, h * 0.14);
+      p.cubicTo(w * 0.34, h * 0.02, w * 0.48, h * 0.10, w * 0.5, h * 0.24);
+      p.cubicTo(w * 0.52, h * 0.10, w * 0.66, h * 0.02, w * 0.80, h * 0.14);
+      p.cubicTo(w * 0.98, h * 0.30, w * 0.95, h * 0.62, w * 0.5, h * 0.92);
+      p.close();
+      break;
+    case 'estrela':
+      for (int i = 0; i < 10; i++) {
+        final r = i.isEven ? w * 0.5 : w * 0.21;
+        final a = -math.pi / 2 + i * math.pi / 5;
+        final x = w / 2 + r * math.cos(a);
+        final y = h / 2 + r * math.sin(a);
+        if (i == 0) {
+          p.moveTo(x, y);
+        } else {
+          p.lineTo(x, y);
+        }
+      }
+      p.close();
+      break;
+    default: // quadrado e inteira: a tela toda
+      p.addRect(Rect.fromLTWH(0, 0, w, h));
+  }
+  return p;
 }
 
 class WispStickerApp extends StatelessWidget {
@@ -41,8 +378,29 @@ class WispStickerApp extends StatelessWidget {
       debugShowCheckedModeBanner: false,
       theme: ThemeData.dark().copyWith(
         scaffoldBackgroundColor: bg,
-        colorScheme: const ColorScheme.dark(primary: blue, secondary: purple, surface: card),
-        appBarTheme: const AppBarTheme(backgroundColor: bg, elevation: 0),
+        colorScheme: const ColorScheme.dark(
+            primary: blue, secondary: purple, surface: card),
+        appBarTheme: const AppBarTheme(
+            backgroundColor: Colors.transparent,
+            elevation: 0,
+            centerTitle: false,
+            titleTextStyle: TextStyle(
+                color: Colors.white,
+                fontSize: 21,
+                fontWeight: FontWeight.w900)),
+        chipTheme: ChipThemeData(
+          backgroundColor: card,
+          side: BorderSide(color: Colors.white.withValues(alpha: 0.10)),
+          labelStyle: const TextStyle(fontWeight: FontWeight.w700),
+          shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(999)),
+        ),
+        snackBarTheme: SnackBarThemeData(
+          backgroundColor: card2,
+          behavior: SnackBarBehavior.floating,
+          shape:
+              RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+        ),
       ),
       home: const Gate(),
     );
@@ -50,7 +408,6 @@ class WispStickerApp extends StatelessWidget {
 }
 
 /// Conta local no aparelho: e-mail + senha so em hash com sal.
-/// O app inteiro funciona no celular.
 class LocalAccount {
   static String _hash(String salt, String password) {
     List<int> bytes = utf8.encode('$salt:$password');
@@ -62,7 +419,8 @@ class LocalAccount {
 
   static Future<Map<String, dynamic>> _all(SharedPreferences p) async {
     try {
-      return Map<String, dynamic>.from(jsonDecode(p.getString('localAccounts') ?? '{}') as Map);
+      return Map<String, dynamic>.from(
+          jsonDecode(p.getString('localAccounts') ?? '{}') as Map);
     } catch (_) {
       return {};
     }
@@ -77,8 +435,13 @@ class LocalAccount {
     final p = await SharedPreferences.getInstance();
     final all = await _all(p);
     final rnd = math.Random.secure();
-    final salt = base64Encode(List<int>.generate(16, (_) => rnd.nextInt(256)));
-    all[email] = {'salt': salt, 'hash': _hash(salt, password), 'createdAt': DateTime.now().millisecondsSinceEpoch};
+    final salt =
+        base64Encode(List<int>.generate(16, (_) => rnd.nextInt(256)));
+    all[email] = {
+      'salt': salt,
+      'hash': _hash(salt, password),
+      'createdAt': DateTime.now().millisecondsSinceEpoch
+    };
     await p.setString('localAccounts', jsonEncode(all));
   }
 
@@ -101,10 +464,243 @@ class LocalAccount {
   }
 }
 
-/// Pacotes com imagens reais guardados no aparelho:
-/// os do dono (painel) e os criados pela pessoa (privados).
-/// As imagens ja ficam quadradas 512x512 nos arquivos internos
-/// do app, entao nao somem se a foto original sair da galeria.
+
+/// Premium sem anuncios, sem servidor: a pessoa paga o Pix, o dono
+/// gera o codigo de liberacao no painel dele com o e-mail dela, e ela
+/// cola o codigo nas configuracoes. Quem e premium nao ve anuncio.
+class Premium {
+  static String codeFor(String email) {
+    final h = sha256
+        .convert(utf8.encode('wispsticker-premium:${email.trim().toLowerCase()}'))
+        .toString()
+        .toUpperCase();
+    return 'WISP-${h.substring(0, 4)}-${h.substring(4, 8)}';
+  }
+
+  static Future<bool> isPremium(String email) async {
+    if (email == WispConfig.ownerEmail) return true;
+    final p = await SharedPreferences.getInstance();
+    return p.getBool('premium:$email') ?? false;
+  }
+
+  static Future<bool> redeem(String email, String code) async {
+    if (code.trim().toUpperCase() != codeFor(email)) return false;
+    final p = await SharedPreferences.getInstance();
+    await p.setBool('premium:$email', true);
+    return true;
+  }
+
+  static Future<double> price() async {
+    final p = await SharedPreferences.getInstance();
+    return p.getDouble('premiumPrice') ?? WispConfig.premiumPrice;
+  }
+
+  static Future<void> setPrice(double v) async {
+    final p = await SharedPreferences.getInstance();
+    await p.setDouble('premiumPrice', v);
+  }
+
+  /// Preco geral dos pacotes premium (o dono escolhe no painel).
+  static Future<double> packPrice() async {
+    final p = await SharedPreferences.getInstance();
+    return p.getDouble('premiumPackPrice') ?? WispConfig.premiumPackPrice;
+  }
+
+  static Future<void> setPackPrice(double v) async {
+    final p = await SharedPreferences.getInstance();
+    await p.setDouble('premiumPackPrice', v);
+  }
+
+  static String codeForPack(String email, String packId) {
+    final h = sha256
+        .convert(utf8.encode(
+            'wispsticker-pack:$packId:${email.trim().toLowerCase()}'))
+        .toString()
+        .toUpperCase();
+    return 'WISP-${h.substring(0, 4)}-${h.substring(4, 8)}';
+  }
+
+  static Future<bool> isPackUnlocked(String email, StickerPack pack) async {
+    if (!pack.premium || email == WispConfig.ownerEmail) return true;
+    final p = await SharedPreferences.getInstance();
+    return p.getBool('pack:$email:${pack.id}') ?? false;
+  }
+
+  static Future<bool> redeemPack(
+      String email, StickerPack pack, String code) async {
+    if (code.trim().toUpperCase() != codeForPack(email, pack.id)) {
+      return false;
+    }
+    final p = await SharedPreferences.getInstance();
+    await p.setBool('pack:$email:${pack.id}', true);
+    return true;
+  }
+}
+
+/// Registro local de pedidos/liberacoes (sem servidor: fica neste
+/// aparelho; o dono ve no painel o que ele gerou/liberou aqui).
+class SalesLog {
+  static Future<void> add(String type, String email, String item,
+      double price, String status) async {
+    final p = await SharedPreferences.getInstance();
+    final list = await load();
+    list.insert(0, {
+      'type': type,
+      'email': email,
+      'item': item,
+      'price': price,
+      'status': status,
+      'at': DateTime.now().millisecondsSinceEpoch,
+    });
+    await p.setString('salesLog', jsonEncode(list.take(100).toList()));
+  }
+
+  static Future<List<Map<String, dynamic>>> load() async {
+    final p = await SharedPreferences.getInstance();
+    try {
+      return (jsonDecode(p.getString('salesLog') ?? '[]') as List)
+          .map((e) => Map<String, dynamic>.from(e as Map))
+          .toList();
+    } catch (_) {
+      return [];
+    }
+  }
+}
+
+String money(double v) => 'R\$ ${v.toStringAsFixed(2).replaceAll('.', ',')}';
+
+Future<String> _filesDir() async {
+  return await _channel.invokeMethod<String>('filesDir') ?? '';
+}
+
+/// Processamento das figurinhas: foto vira PNG 512 recortado na forma
+/// escolhida, sem borda branca; gif/video vira WebP animado 512 dentro
+/// do limite do WhatsApp (500KB, ate 10s); audio vira .opus ate 10s.
+class StickerMaker {
+  static Future<double?> durationOf(String path) async {
+    try {
+      final session = await FFprobeKit.getMediaInformation(path);
+      final info = await session.getMediaInformation();
+      final d = double.tryParse(info?.getDuration() ?? '');
+      return d;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static Future<String?> thumbnail(String source, String outPath) async {
+    final session = await FFmpegKit.executeWithArguments(
+        ['-y', '-i', source, '-frames:v', '1', '-q:v', '4', outPath]);
+    final rc = await session.getReturnCode();
+    return ReturnCode.isSuccess(rc) ? outPath : null;
+  }
+
+  /// Mascara branca da forma, pra recortar gif/video no ffmpeg.
+  static Future<String> _maskPng(String shape, String dir) async {
+    final recorder = ui.PictureRecorder();
+    final canvas = Canvas(recorder);
+    canvas.drawPath(shapePath(shape, const Size(512, 512)),
+        Paint()..color = Colors.white);
+    final img = await recorder.endRecording().toImage(512, 512);
+    final data = await img.toByteData(format: ui.ImageByteFormat.png);
+    final file = File('$dir/mask-$shape.png');
+    await file.writeAsBytes(data!.buffer.asUint8List());
+    return file.path;
+  }
+
+  static Future<void> makeStatic(Draft d, String outPng) async {
+    final raw = await File(d.source).readAsBytes();
+    final codec = await ui.instantiateImageCodec(Uint8List.fromList(raw));
+    final img = (await codec.getNextFrame()).image;
+    const size = 512.0;
+    final recorder = ui.PictureRecorder();
+    final canvas = Canvas(recorder);
+    canvas.clipPath(shapePath(d.shape, const Size(size, size)));
+    double w, h;
+    if (d.shape == 'inteira') {
+      final s = math.min(size / img.width, size / img.height) * d.zoom;
+      w = img.width * s;
+      h = img.height * s;
+    } else {
+      final s = math.max(size / img.width, size / img.height) * d.zoom;
+      w = img.width * s;
+      h = img.height * s;
+    }
+    final left = (size - w) / 2 + d.offX * (w - size).abs() / 2;
+    final top = (size - h) / 2 + d.offY * (h - size).abs() / 2;
+    canvas.drawImageRect(
+        img,
+        Rect.fromLTWH(0, 0, img.width.toDouble(), img.height.toDouble()),
+        Rect.fromLTWH(left, top, w, h),
+        Paint()..filterQuality = FilterQuality.high);
+    final out = await recorder.endRecording().toImage(512, 512);
+    final data = await out.toByteData(format: ui.ImageByteFormat.png);
+    await File(outPng).writeAsBytes(data!.buffer.asUint8List());
+  }
+
+  static Future<void> makeAnimated(Draft d, String outWebp, String workDir) async {
+    final mask = await _maskPng(d.shape, workDir);
+    final seconds = d.seconds.clamp(0.5, 10.0);
+    // Tenta qualidade/quadros ate caber nos 500KB do WhatsApp.
+    const attempts = [
+      [12, 60],
+      [10, 45],
+      [8, 35],
+      [6, 25],
+      [5, 18],
+    ];
+    final zoom = (512 * d.zoom).round();
+    final fx = (0.5 + d.offX / 2).clamp(0.0, 1.0);
+    final fy = (0.5 + d.offY / 2).clamp(0.0, 1.0);
+    for (final attempt in attempts) {
+      final fps = attempt[0];
+      final quality = attempt[1];
+      final contain = d.shape == 'inteira';
+      final scaleCrop = contain
+          ? 'scale=$zoom:$zoom:force_original_aspect_ratio=decrease,pad=512:512:(ow-iw)/2:(oh-ih)/2:color=black@0'
+          : 'scale=$zoom:$zoom:force_original_aspect_ratio=increase,crop=512:512:(iw-512)*$fx:(ih-512)*$fy';
+      final filter =
+          '[0:v]trim=start=${d.start}:duration=$seconds,setpts=PTS-STARTPTS,fps=$fps,$scaleCrop,format=rgba[vid];'
+          '[1:v]format=rgba,alphaextract[mask];[vid][mask]alphamerge[out]';
+      final session = await FFmpegKit.executeWithArguments([
+        '-y', '-i', d.source, '-loop', '1', '-i', mask,
+        '-filter_complex', filter, '-map', '[out]',
+        '-c:v', 'libwebp_anim', '-lossless', '0', '-q:v', '$quality',
+        '-loop', '0', '-an', '-t', '$seconds', outWebp,
+      ]);
+      final rc = await session.getReturnCode();
+      if (!ReturnCode.isSuccess(rc)) continue;
+      final len = await File(outWebp).length();
+      if (len <= 500 * 1024) return;
+    }
+    throw Exception('O gif/video ficou pesado demais pro WhatsApp.');
+  }
+
+  /// Audio da figurinha: .opus mono ate 10s, como o WhatsApp pede.
+  static Future<bool> makeSound(Draft d, String outOpus) async {
+    String? input;
+    var start = 0.0;
+    if (d.audioPath != null) {
+      input = d.audioPath;
+    } else if (d.useVideoAudio && d.animated) {
+      input = d.source;
+      start = d.start;
+    }
+    if (input == null) return false;
+    final session = await FFmpegKit.executeWithArguments([
+      '-y', '-ss', '$start', '-i', input, '-t', '10',
+      '-ac', '1', '-ar', '48000', '-af', 'loudnorm',
+      '-c:a', 'libopus', '-b:a', '32k', '-map_metadata', '-1', outOpus,
+    ]);
+    final rc = await session.getReturnCode();
+    if (!ReturnCode.isSuccess(rc)) return false;
+    final f = File(outOpus);
+    if (!await f.exists() || await f.length() == 0) return false;
+    return true;
+  }
+}
+
+/// Pacotes do dono (painel) e da pessoa (privados), guardados no aparelho.
 class LocalPacks {
   static const ownerKey = 'ownerPacks';
   static const mineKey = 'myPacks';
@@ -113,72 +709,110 @@ class LocalPacks {
     final p = await SharedPreferences.getInstance();
     try {
       return (jsonDecode(p.getString(key) ?? '[]') as List)
-          .map((e) => Map<String, dynamic>.from(e as Map)).toList();
+          .map((e) => Map<String, dynamic>.from(e as Map))
+          .toList();
     } catch (_) {
       return [];
     }
   }
 
-  static Future<void> _saveRaw(String key, List<Map<String, dynamic>> list) async {
+  static Future<void> _saveRaw(
+      String key, List<Map<String, dynamic>> list) async {
     final p = await SharedPreferences.getInstance();
     await p.setString(key, jsonEncode(list));
   }
 
   static StickerPack _toPack(Map<String, dynamic> m, {required bool owner}) {
+    final files =
+        ((m['files'] as List?) ?? []).map((e) => e.toString()).toList();
+    var sounds =
+        ((m['sounds'] as List?) ?? []).map((e) => e.toString()).toList();
+    while (sounds.length < files.length) {
+      sounds.add('');
+    }
     return StickerPack(
       id: m['id'].toString(),
       name: m['name'].toString(),
-      category: (m['category'] ?? (owner ? 'Anime' : 'Meus pacotes')).toString(),
-      motif: 'star',
-      colors: const [blue, purple],
-      phrases: const [],
+      category: (m['category'] ?? (owner ? 'Anime' : 'Meus pacotes'))
+          .toString(),
       author: owner ? 'Benny' : 'Voce',
-      builtin: false,
-      imageFiles: ((m['files'] as List?) ?? []).map((e) => e.toString()).toList(),
-      whiteOutline: m['whiteOutline'] != false,
-      imagesProcessed: true,
+      files: files,
+      sounds: sounds,
+      animated: m['animated'] == true,
+      premium: m['premium'] == true,
+      price: (m['price'] as num?)?.toDouble() ?? 0,
     );
   }
 
-  static Future<List<StickerPack>> load(String key, {required bool owner}) async {
+  static Future<List<StickerPack>> load(String key,
+      {required bool owner}) async {
     final list = await _raw(key);
     return list.map((m) => _toPack(m, owner: owner)).toList();
   }
 
-  /// Processa as imagens escolhidas (quadradas 512, contorno branco
-  /// opcional), guarda nos arquivos do app e registra o pacote.
   static Future<StickerPack> create({
     required String key,
     required bool owner,
     required String name,
     required String category,
-    required List<String> sources,
-    required bool whiteOutline,
+    required List<Draft> drafts,
+    bool premium = false,
+    double price = 0,
+    void Function(int done, int total)? onProgress,
   }) async {
-    final id = '${owner ? 'dono' : 'meu'}-${DateTime.now().millisecondsSinceEpoch}';
+    final animated = drafts.first.animated;
+    final id =
+        '${owner ? 'dono' : 'meu'}-${DateTime.now().millisecondsSinceEpoch}';
     final base = await _filesDir();
     if (base.isEmpty) throw Exception('Nao achei a pasta do app.');
     final dir = Directory('$base/pacotes/$id');
     await dir.create(recursive: true);
     final files = <String>[];
-    for (int i = 0; i < sources.length; i++) {
-      final png = await _photoSquarePng(sources[i], whiteOutline: whiteOutline);
-      final file = File('${dir.path}/s${i.toString().padLeft(2, '0')}.png');
-      await file.writeAsBytes(png);
-      files.add(file.path);
+    final sounds = <String>[];
+    for (int i = 0; i < drafts.length; i++) {
+      final d = drafts[i];
+      final stem = 's${i.toString().padLeft(2, '0')}';
+      if (animated) {
+        final out = '${dir.path}/$stem.webp';
+        await StickerMaker.makeAnimated(d, out, dir.path);
+        files.add(out);
+      } else {
+        final out = '${dir.path}/$stem.png';
+        await StickerMaker.makeStatic(d, out);
+        files.add(out);
+      }
+      final soundOut = '${dir.path}/$stem.opus';
+      final ok = await StickerMaker.makeSound(d, soundOut);
+      sounds.add(ok ? soundOut : '');
+      onProgress?.call(i + 1, drafts.length);
     }
     final record = {
       'id': id,
       'name': name,
       'category': category,
       'files': files,
-      'whiteOutline': whiteOutline,
+      'sounds': sounds,
+      'animated': animated,
+      'premium': premium,
+      'price': price,
       'createdAt': DateTime.now().millisecondsSinceEpoch,
     };
     final list = await _raw(key);
     list.insert(0, record);
     await _saveRaw(key, list);
     return _toPack(record, owner: owner);
+  }
+
+  static Future<void> updatePremium(
+      String id, bool premium, double price) async {
+    final list = await _raw(ownerKey);
+    for (final m in list) {
+      if (m['id'] == id) {
+        m['premium'] = premium;
+        m['price'] = price;
+      }
+    }
+    await _saveRaw(ownerKey, list);
   }
 
   static Future<void> remove(String key, String id) async {
@@ -193,6 +827,68 @@ class LocalPacks {
   }
 }
 
+/// Prepara o pacote pros arquivos que o WhatsApp le e pede pra adicionar.
+/// Parada vira WebP (qualidade ajustada no Android ate 100KB), animada
+/// ja e WebP animado, som vai junto em .opus.
+Future<void> addPackToWhatsApp(StickerPack pack) async {
+  final base = await _filesDir();
+  if (base.isEmpty) throw Exception('Nao achei a pasta do app.');
+  final dir = Directory('$base/stickers/${pack.id}');
+  await dir.create(recursive: true);
+  final stickerNames = <String>[];
+  final soundNames = <String>[];
+  final count = pack.count.clamp(3, 30);
+  for (int i = 0; i < count; i++) {
+    final stem = 's${i.toString().padLeft(2, '0')}';
+    final src = pack.files[i % pack.files.length];
+    if (pack.animated) {
+      await File(src).copy('${dir.path}/$stem.webp');
+    } else {
+      // PNG 512 pronto; o Android converte pra WebP no tamanho certo.
+      // Pacote antigo (foto solta) e quadrado aqui, sem borda branca.
+      if (src.contains('/pacotes/')) {
+        await File(src).copy('${dir.path}/$stem.png');
+      } else {
+        await StickerMaker.makeStatic(Draft(src), '${dir.path}/$stem.png');
+      }
+    }
+    stickerNames.add('$stem.webp');
+    final sound = i < pack.sounds.length ? pack.sounds[i] : '';
+    if (sound.isNotEmpty && await File(sound).exists()) {
+      await File(sound).copy('${dir.path}/$stem.opus');
+      soundNames.add('$stem.opus');
+    } else {
+      soundNames.add('');
+    }
+  }
+  final metaFile = File('$base/stickers/metadata.json');
+  Map<String, dynamic> meta = {'packs': []};
+  if (await metaFile.exists()) {
+    try {
+      meta = Map<String, dynamic>.from(
+          jsonDecode(await metaFile.readAsString()) as Map);
+    } catch (_) {}
+  }
+  final list =
+      (meta['packs'] as List? ?? []).where((e) => (e as Map)['id'] != pack.id).toList();
+  list.add({
+    'id': pack.id,
+    'name': 'WispSticker - ${pack.name}',
+    'publisher': pack.author,
+    'tray': 'tray.png',
+    'animated': pack.animated,
+    'version': '${DateTime.now().millisecondsSinceEpoch}',
+    'stickers': stickerNames,
+    'sounds': soundNames,
+  });
+  meta['packs'] = list;
+  await metaFile.writeAsString(jsonEncode(meta));
+  await _channel.invokeMethod('addPack', {
+    'packId': pack.id,
+    'packName': 'WispSticker - ${pack.name}',
+  });
+}
+
 class Gate extends StatefulWidget {
   const Gate({super.key});
   @override
@@ -205,11 +901,13 @@ class _GateState extends State<Gate> {
   @override
   void initState() {
     super.initState();
+    SharedInbox.start();
     _check();
   }
 
   Future<void> _check() async {
     final p = await SharedPreferences.getInstance();
+    if (!mounted) return;
     setState(() {
       logged = (p.getString('localEmail') ?? '').isNotEmpty;
       loading = false;
@@ -218,16 +916,28 @@ class _GateState extends State<Gate> {
 
   @override
   Widget build(BuildContext context) {
-    if (loading) return const Scaffold(body: Center(child: CircularProgressIndicator()));
+    if (loading) {
+      return const Scaffold(body: Center(child: CircularProgressIndicator()));
+    }
     return logged ? const Home() : Login(onDone: _check);
   }
 }
 
-Widget gradButton(String label, VoidCallback? onTap, {IconData? icon}) {
+Widget gradButton(String label, VoidCallback? onTap,
+    {IconData? icon, bool goldButton = false}) {
   return Container(
     decoration: BoxDecoration(
-      gradient: const LinearGradient(colors: [blue, purple]),
+      gradient: LinearGradient(
+          colors: goldButton
+              ? const [Color(0xFFFFD76A), Color(0xFFFF9E3D)]
+              : const [blue, purple]),
       borderRadius: BorderRadius.circular(18),
+      boxShadow: [
+        BoxShadow(
+            color: (goldButton ? gold : purple).withValues(alpha: 0.38),
+            blurRadius: 18,
+            offset: const Offset(0, 8)),
+      ],
     ),
     child: Material(
       color: Colors.transparent,
@@ -237,8 +947,20 @@ Widget gradButton(String label, VoidCallback? onTap, {IconData? icon}) {
         child: Padding(
           padding: const EdgeInsets.symmetric(vertical: 16),
           child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-            if (icon != null) ...[Icon(icon, color: Colors.white), const SizedBox(width: 8)],
-            Text(label, style: const TextStyle(color: Colors.white, fontSize: 17, fontWeight: FontWeight.w800)),
+            if (icon != null) ...[
+              Icon(icon,
+                  color: goldButton ? const Color(0xFF4A2E00) : Colors.white),
+              const SizedBox(width: 8)
+            ],
+            Flexible(
+              child: Text(label,
+                  style: TextStyle(
+                      color: goldButton
+                          ? const Color(0xFF4A2E00)
+                          : Colors.white,
+                      fontSize: 17,
+                      fontWeight: FontWeight.w800)),
+            ),
           ]),
         ),
       ),
@@ -252,8 +974,19 @@ InputDecoration fieldDeco(String label, IconData icon, {Widget? suffix}) {
     prefixIcon: Icon(icon, color: blue),
     suffixIcon: suffix,
     filled: true,
-    fillColor: card,
-    border: OutlineInputBorder(borderRadius: BorderRadius.circular(16), borderSide: BorderSide.none),
+    fillColor: card.withValues(alpha: 0.88),
+    labelStyle: const TextStyle(color: Colors.white60),
+    border: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(16),
+        borderSide:
+            BorderSide(color: Colors.white.withValues(alpha: 0.08))),
+    enabledBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(16),
+        borderSide:
+            BorderSide(color: Colors.white.withValues(alpha: 0.08))),
+    focusedBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(16),
+        borderSide: const BorderSide(color: purple, width: 1.6)),
   );
 }
 
@@ -283,17 +1016,22 @@ class _LoginState extends State<Login> {
       setState(() => error = 'A senha precisa de pelo menos 4 caracteres.');
       return;
     }
-    setState(() { busy = true; error = null; });
+    setState(() {
+      busy = true;
+      error = null;
+    });
     try {
       if (register) {
         if (await LocalAccount.exists(mail)) {
-          setState(() => error = 'Essa conta ja existe neste aparelho. Entra com sua senha.');
+          setState(() =>
+              error = 'Essa conta ja existe neste aparelho. Entra com sua senha.');
           return;
         }
         await LocalAccount.create(mail, password);
       } else {
         if (!await LocalAccount.exists(mail)) {
-          setState(() => error = 'Conta nao achada neste aparelho. Cria uma conta pra entrar.');
+          setState(() =>
+              error = 'Conta nao achada neste aparelho. Cria uma conta pra entrar.');
           return;
         }
         if (!await LocalAccount.check(mail, password)) {
@@ -313,26 +1051,58 @@ class _LoginState extends State<Login> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      body: SafeArea(
+      body: WispBackground(
+        child: SafeArea(
         child: ListView(padding: const EdgeInsets.all(24), children: [
-          const SizedBox(height: 36),
-          const Text('</> WispSticker', style: TextStyle(color: blue, fontWeight: FontWeight.w800)),
-          const SizedBox(height: 10),
-          const Text('WispSticker', style: TextStyle(fontSize: 42, fontWeight: FontWeight.w900, color: blue)),
-          const Text('Pacotes de figurinhas pra galera, direto no seu WhatsApp.',
-              style: TextStyle(fontSize: 16, color: Colors.white70)),
-          const Text('by: Benny', style: TextStyle(color: Colors.white54)),
-          const SizedBox(height: 32),
-          Text(register ? 'Criar conta' : 'Entrar', style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w800)),
+          const SizedBox(height: 30),
+          Row(children: [
+            Container(
+              width: 64,
+              height: 64,
+              decoration: BoxDecoration(
+                gradient: const LinearGradient(
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                    colors: [blue, purple, pink]),
+                borderRadius: BorderRadius.circular(20),
+                boxShadow: [
+                  BoxShadow(
+                      color: purple.withValues(alpha: 0.45),
+                      blurRadius: 22,
+                      offset: const Offset(0, 10)),
+                ],
+              ),
+              child: const Icon(Icons.emoji_emotions_outlined,
+                  color: Colors.white, size: 34),
+            ),
+            const SizedBox(width: 14),
+            const Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text('WispSticker',
+                  style: TextStyle(
+                      fontSize: 34, fontWeight: FontWeight.w900, color: blue)),
+              Text('by: Benny', style: TextStyle(color: Colors.white54)),
+            ]),
+          ]),
           const SizedBox(height: 16),
-          TextField(controller: email, keyboardType: TextInputType.emailAddress, decoration: fieldDeco('E-mail', Icons.mail_outline)),
+          const Text('Pacotes de figurinhas pra galera, direto no seu WhatsApp.',
+              style: TextStyle(fontSize: 16, color: Colors.white70, height: 1.35)),
+          const SizedBox(height: 30),
+          Text(register ? 'Criar conta' : 'Entrar',
+              style:
+                  const TextStyle(fontSize: 24, fontWeight: FontWeight.w800)),
+          const SizedBox(height: 16),
+          TextField(
+              controller: email,
+              keyboardType: TextInputType.emailAddress,
+              decoration: fieldDeco('E-mail', Icons.mail_outline)),
           const SizedBox(height: 14),
           TextField(
             controller: pass,
             obscureText: !show,
             decoration: fieldDeco('Senha', Icons.lock_outline,
                 suffix: IconButton(
-                  icon: Icon(show ? Icons.visibility : Icons.visibility_off, color: blue),
+                  icon: Icon(show ? Icons.visibility : Icons.visibility_off,
+                      color: blue),
                   onPressed: () => setState(() => show = !show),
                 )),
           ),
@@ -341,14 +1111,23 @@ class _LoginState extends State<Login> {
             Text(error!, style: const TextStyle(color: Colors.orangeAccent)),
           ],
           const SizedBox(height: 20),
-          gradButton(busy ? 'Aguarda...' : (register ? 'Criar conta' : 'Entrar'), busy ? null : _go, icon: Icons.login),
+          gradButton(
+              busy ? 'Aguarda...' : (register ? 'Criar conta' : 'Entrar'),
+              busy ? null : _go,
+              icon: Icons.login),
           TextButton(
-            onPressed: () => setState(() { register = !register; show = false; error = null; }),
+            onPressed: () => setState(() {
+              register = !register;
+              show = false;
+              error = null;
+            }),
             child: Text(register ? 'Ja tenho conta, entrar' : 'Criar conta nova'),
           ),
           const Text('Sua conta fica guardada neste aparelho.',
-              textAlign: TextAlign.center, style: TextStyle(color: Colors.white38, fontSize: 13)),
+              textAlign: TextAlign.center,
+              style: TextStyle(color: Colors.white38, fontSize: 13)),
         ]),
+        ),
       ),
     );
   }
@@ -360,41 +1139,102 @@ class Home extends StatefulWidget {
   State<Home> createState() => _HomeState();
 }
 
-class _HomeState extends State<Home> {
-  List<StickerPack> packs = List.of(builtinPacks);
+class _HomeState extends State<Home> with WidgetsBindingObserver {
+  List<StickerPack> packs = [];
   List<StickerPack> mine = [];
   String query = '';
   String category = 'Tudo';
   bool isOwner = false;
+  bool premium = false;
   bool loading = true;
+  String email = '';
+  double packPrice = WispConfig.premiumPackPrice;
+  final Set<String> unlocked = {};
+  bool _openingShared = false;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    SharedInbox.pending.addListener(_openSharedIfAny);
     _load();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    SharedInbox.pending.removeListener(_openSharedIfAny);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) SharedInbox.refresh();
+  }
+
+  /// Compartilhou do WhatsApp (ou de outro app): abre direto na
+  /// criacao do pacote com as midias ja carregadas. Se for o dono,
+  /// abre como pacote do dono (Normal ou Premium com preco).
+  Future<void> _openSharedIfAny() async {
+    if (_openingShared || loading || !mounted) return;
+    final batch = SharedInbox.pending.value;
+    if (batch == null) return;
+    SharedInbox.pending.value = null;
+    if (batch.paths.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content: Text(
+              'Nao deu pra ler o que foi compartilhado. Tenta de novo.')));
+      return;
+    }
+    _openingShared = true;
+    try {
+      final created = await Navigator.push<bool>(
+          context,
+          MaterialPageRoute(
+              builder: (_) => PackBuilder(
+                    owner: isOwner,
+                    sharedPaths: batch.paths,
+                    sharedTotal: batch.total,
+                  )));
+      if (created == true) await _load();
+    } finally {
+      _openingShared = false;
+    }
+    if (mounted && SharedInbox.pending.value != null) {
+      _openSharedIfAny();
+    }
   }
 
   Future<void> _load() async {
     final p = await SharedPreferences.getInstance();
     final mail = await LocalAccount.currentEmail();
+    email = mail;
     isOwner = (p.getBool('isOwner') ?? false) || mail == WispConfig.ownerEmail;
     mine = await LocalPacks.load(LocalPacks.mineKey, owner: false);
-    // Pacotes que o dono adicionou com imagens reais entram no
-    // catalogo deste aparelho, na frente, e a busca acha pelo nome.
-    final ownerPacks = await LocalPacks.load(LocalPacks.ownerKey, owner: true);
-    packs = [...ownerPacks, ...builtinPacks];
+    packs = await LocalPacks.load(LocalPacks.ownerKey, owner: true);
+    premium = await Premium.isPremium(mail);
+    packPrice = await Premium.packPrice();
+    unlocked.clear();
+    for (final pack in packs) {
+      if (await Premium.isPackUnlocked(mail, pack)) unlocked.add(pack.id);
+    }
     if (mounted) setState(() => loading = false);
+    _openSharedIfAny();
   }
 
   List<String> get categories {
-    final set = <String>{'Tudo', 'Meus pacotes'};
-    for (final p in packs) set.add(p.category);
+    final set = <String>{'Tudo', 'Premium', 'Meus pacotes'};
+    for (final p in packs) {
+      set.add(p.category);
+    }
     return set.toList();
   }
 
   List<StickerPack> get visible {
     var list = category == 'Meus pacotes' ? mine : packs;
-    if (category != 'Tudo' && category != 'Meus pacotes') {
+    if (category == 'Premium') {
+      list = list.where((p) => p.premium).toList();
+    } else if (category != 'Tudo' && category != 'Meus pacotes') {
       list = list.where((p) => p.category == category).toList();
     }
     final q = _norm(query);
@@ -404,9 +1244,8 @@ class _HomeState extends State<Home> {
           .where((p) => seen.add(p.id))
           .where((p) =>
               _norm(p.name).contains(q) ||
-              _norm(p.category).contains(q) ||
-              _norm(p.id).contains(q) ||
-              p.phrases.any((f) => _norm(f).contains(q)))
+                  _norm(p.category).contains(q) ||
+                  (p.premium && 'premium'.contains(q)))
           .toList();
     }
     return list;
@@ -414,37 +1253,52 @@ class _HomeState extends State<Home> {
 
   @override
   Widget build(BuildContext context) {
-    final total = packs.fold<int>(0, (a, p) => a + p.count);
+    final all = [...packs, ...mine];
+    final total = all.fold<int>(0, (a, p) => a + p.count);
     return Scaffold(
       appBar: AppBar(
-        title: const Text('WispSticker', style: TextStyle(fontWeight: FontWeight.w900, color: blue)),
+        title: const Text('WispSticker',
+            style: TextStyle(fontWeight: FontWeight.w900, color: blue)),
         actions: [
           if (isOwner)
             IconButton(
               icon: const Icon(Icons.shield_outlined, color: purple),
               tooltip: 'Painel do dono',
               onPressed: () async {
-                await Navigator.push(context, MaterialPageRoute(builder: (_) => const OwnerPanel()));
+                await Navigator.push(context,
+                    MaterialPageRoute(builder: (_) => const OwnerPanel()));
                 _load();
               },
             ),
           PopupMenuButton<String>(
             icon: const Icon(Icons.more_vert),
             onSelected: (v) async {
-              if (v == 'creditos') {
-                showAboutDialog(context: context, applicationName: 'WispSticker',
+              if (v == 'config') {
+                await Navigator.push(context,
+                    MaterialPageRoute(builder: (_) => const SettingsPage()));
+                _load();
+              } else if (v == 'creditos') {
+                showAboutDialog(
+                    context: context,
+                    applicationName: 'WispSticker',
                     applicationVersion: WispConfig.version,
-                    children: const [Text('Feito por Benny.\nPacotes com imagens reais adicionados pelo dono e personagens originais desenhados no app, sem frases nas figurinhas.\n\nFigurinhas com audio: o WhatsApp ainda nao permite audio dentro de pacote de figurinhas, entao por enquanto os pacotes vao sem som. Quando liberar, entra aqui.')]);
+                    children: const [
+                      Text(
+                          'Feito por Benny.\n\nAs figurinhas sao as que voce coloca: foto, gif e video do seu celular, com editor de recorte e formas, sem borda branca. Tambem da pra segurar nas figurinhas no WhatsApp, compartilhar e escolher o WispSticker: ele abre direto na criacao do pacote, ate 15 por pacote.\n\nFigurinha com audio: da sim. No editor de cada figurinha voce escolhe um audio (ou usa o som do video) e ele toca quando a pessoa aperta a figurinha no WhatsApp. Precisa do WhatsApp atualizado; em versao antiga o pacote entra sem som.')
+                    ]);
               } else if (v == 'sair') {
                 final p = await SharedPreferences.getInstance();
                 await p.remove('localEmail');
                 await p.remove('isOwner');
                 if (mounted) {
-                  Navigator.pushReplacement(context, MaterialPageRoute(builder: (_) => const Gate()));
+                  Navigator.pushReplacement(context,
+                      MaterialPageRoute(builder: (_) => const Gate()));
                 }
               }
             },
             itemBuilder: (_) => const [
+              PopupMenuItem(
+                  value: 'config', child: Text('Configuracoes e Premium')),
               PopupMenuItem(value: 'creditos', child: Text('Creditos')),
               PopupMenuItem(value: 'sair', child: Text('Sair da conta')),
             ],
@@ -457,10 +1311,11 @@ class _HomeState extends State<Home> {
           backgroundColor: purple,
           tooltip: 'Canal do criador',
           onPressed: () async {
-            final ok = await launchUrl(Uri.parse(WispConfig.channelUrl), mode: LaunchMode.externalApplication);
+            final ok = await launchUrl(Uri.parse(WispConfig.channelUrl),
+                mode: LaunchMode.externalApplication);
             if (!ok && mounted) {
-              ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(content: Text('Nao deu pra abrir o canal agora.')));
+              ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+                  content: Text('Nao deu pra abrir o canal agora.')));
             }
           },
           child: const Icon(Icons.campaign, color: Colors.white, size: 18),
@@ -471,189 +1326,452 @@ class _HomeState extends State<Home> {
           backgroundColor: blue,
           onPressed: () async {
             final created = await Navigator.push<bool>(
-                context, MaterialPageRoute(builder: (_) => const CreatePack()));
+                context,
+                MaterialPageRoute(
+                    builder: (_) => const PackBuilder(owner: false)));
             if (created == true) _load();
           },
           icon: const Icon(Icons.add, color: Colors.white),
-          label: const Text('Criar figurinhas', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w800)),
+          label: const Text('Criar figurinhas',
+              style:
+                  TextStyle(color: Colors.white, fontWeight: FontWeight.w800)),
         ),
       ]),
-      body: Column(children: [
+      body: WispBackground(
+        child: Column(children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+          padding: const EdgeInsets.fromLTRB(16, 2, 16, 10),
+          child: Container(
+            padding: const EdgeInsets.all(16),
+            decoration: wispCard(radius: 24),
+            child: Row(children: [
+              Container(
+                width: 52,
+                height: 52,
+                decoration: BoxDecoration(
+                  gradient: const LinearGradient(
+                      colors: [blue, purple, pink]),
+                  borderRadius: BorderRadius.circular(16),
+                ),
+                child: const Icon(Icons.auto_awesome,
+                    color: Colors.white, size: 27),
+              ),
+              const SizedBox(width: 13),
+              Expanded(
+                child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                          isOwner
+                              ? 'Suas figurinhas, do seu jeito'
+                              : 'Figurinhas pra galera',
+                          style: const TextStyle(
+                              fontSize: 17, fontWeight: FontWeight.w900)),
+                      const SizedBox(height: 3),
+                      Text(
+                          '${all.length} pacotes - $total figurinhas'
+                          '${premium ? ' - Premium sem anuncios' : ''}',
+                          style: const TextStyle(
+                              color: Colors.white60, fontSize: 13)),
+                    ]),
+              ),
+              if (premium) premiumBadge(label: 'SEM ANUNCIOS'),
+            ]),
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
           child: TextField(
             onChanged: (v) => setState(() => query = v),
-            decoration: fieldDeco('Buscar Naruto, dezembro, fofas...', Icons.search),
+            decoration:
+                fieldDeco('Buscar pacote, anime, premium...', Icons.search),
           ),
         ),
         SizedBox(
           height: 42,
-          child: ListView(scrollDirection: Axis.horizontal, padding: const EdgeInsets.symmetric(horizontal: 12),
-              children: categories.map((c) => Padding(
-                    padding: const EdgeInsets.only(right: 8),
-                    child: ChoiceChip(
-                      label: Text(c),
-                      selected: category == c,
-                      selectedColor: purple,
-                      onSelected: (_) => setState(() => category = c),
-                    ),
-                  )).toList()),
+          child: ListView(
+              scrollDirection: Axis.horizontal,
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+              children: categories
+                  .map((c) => Padding(
+                        padding: const EdgeInsets.only(right: 8),
+                        child: ChoiceChip(
+                          label: Text(c),
+                          selected: category == c,
+                          selectedColor: purple,
+                          onSelected: (_) => setState(() => category = c),
+                        ),
+                      ))
+                  .toList()),
         ),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-          child: Align(
-            alignment: Alignment.centerLeft,
-            child: Text('${packs.length} pacotes - $total figurinhas pra voce',
-                style: const TextStyle(color: Colors.white60, fontWeight: FontWeight.w700)),
-          ),
-        ),
+        const SizedBox(height: 6),
         Expanded(
           child: loading
               ? const Center(child: CircularProgressIndicator())
               : visible.isEmpty
-                  ? const Center(child: Text('Nada aqui ainda. Cria seu pacote no botao abaixo.'))
+                  ? _emptyState()
                   : GridView.builder(
                       padding: const EdgeInsets.fromLTRB(16, 12, 16, 110),
-                      gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                          crossAxisCount: 2, crossAxisSpacing: 12, mainAxisSpacing: 12, childAspectRatio: 0.82),
+                      gridDelegate:
+                          const SliverGridDelegateWithFixedCrossAxisCount(
+                              crossAxisCount: 2,
+                              crossAxisSpacing: 12,
+                              mainAxisSpacing: 12,
+                              childAspectRatio: 0.82),
                       itemCount: visible.length,
-                      itemBuilder: (_, i) => _packCard(visible[i]),
+                      itemBuilder: (_, i) =>
+                          RiseIn(index: i, child: _packCard(visible[i])),
                     ),
         ),
-        Container(
-          height: 52,
-          alignment: Alignment.center,
-          color: card,
-          child: const Text('Espaco de anuncio', style: TextStyle(color: Colors.white38)),
-        ),
-      ]),
+        if (!premium)
+          Container(
+            height: 52,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              color: card.withValues(alpha: 0.92),
+              border: Border(
+                  top: BorderSide(
+                      color: Colors.white.withValues(alpha: 0.08))),
+            ),
+            child: const Text('Espaco de anuncio',
+                style: TextStyle(color: Colors.white38)),
+          ),
+        ]),
+      ),
+    );
+  }
+
+  Widget _emptyState() {
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(28),
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          Container(
+            width: 92,
+            height: 92,
+            decoration: BoxDecoration(
+              gradient: const LinearGradient(colors: [blue, purple]),
+              borderRadius: BorderRadius.circular(26),
+            ),
+            child: const Icon(Icons.emoji_emotions_outlined,
+                color: Colors.white, size: 46),
+          ),
+          const SizedBox(height: 18),
+          const Text('Nenhum pacote ainda',
+              style: TextStyle(fontSize: 21, fontWeight: FontWeight.w900)),
+          const SizedBox(height: 8),
+          Text(
+            isOwner
+                ? 'Voce coloca as figurinhas: foto, gif ou video, no painel do dono, no botao Criar figurinhas ou compartilhando do WhatsApp pro WispSticker.'
+                : 'Cria seu primeiro pacote com foto, gif ou video do seu celular, ou compartilha figurinhas do WhatsApp pro WispSticker.',
+            textAlign: TextAlign.center,
+            style: const TextStyle(color: Colors.white60),
+          ),
+        ]),
+      ),
     );
   }
 
   Widget _packCard(StickerPack pack) {
+    final locked = pack.premium && !unlocked.contains(pack.id);
+    final price = pack.price > 0 ? pack.price : packPrice;
     return InkWell(
-      borderRadius: BorderRadius.circular(20),
-      onTap: () => Navigator.push(context,
-          MaterialPageRoute(builder: (_) => PackPage(pack: pack))),
+      borderRadius: BorderRadius.circular(22),
+      onTap: () async {
+        await Navigator.push(
+            context, MaterialPageRoute(builder: (_) => PackPage(pack: pack)));
+        _load();
+      },
       child: Container(
-        decoration: BoxDecoration(color: card, borderRadius: BorderRadius.circular(20)),
+        decoration: wispCard(premium: pack.premium),
         padding: const EdgeInsets.all(10),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Expanded(child: ClipRRect(
-            borderRadius: BorderRadius.circular(14),
-            child: pack.imageFiles.isNotEmpty
-                ? _packImage(pack, 0)
-                : StickerPreview(pack: pack, index: 0),
-          )),
-          const SizedBox(height: 8),
-          Text(pack.name, maxLines: 1, overflow: TextOverflow.ellipsis,
-              style: const TextStyle(fontWeight: FontWeight.w800)),
-          Text('${pack.category} - ${pack.count} figurinhas',
+          Expanded(
+            child: Stack(children: [
+              Positioned.fill(
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(16),
+                  child: _stickerImage(pack, 0),
+                ),
+              ),
+              if (pack.premium)
+                Positioned(left: 7, top: 7, child: premiumBadge()),
+              if (locked)
+                Positioned(
+                  right: 7,
+                  top: 7,
+                  child: Container(
+                    padding: const EdgeInsets.all(6),
+                    decoration: const BoxDecoration(
+                        color: Colors.black54, shape: BoxShape.circle),
+                    child: const Icon(Icons.lock, color: gold, size: 16),
+                  ),
+                ),
+              if (pack.animated || pack.hasSound)
+                Positioned(
+                  right: 7,
+                  bottom: 7,
+                  child: Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                    decoration: BoxDecoration(
+                        color: Colors.black54,
+                        borderRadius: BorderRadius.circular(999)),
+                    child: Row(mainAxisSize: MainAxisSize.min, children: [
+                      if (pack.animated)
+                        const Icon(Icons.gif_box_outlined,
+                            color: Colors.white, size: 14),
+                      if (pack.hasSound) ...[
+                        const SizedBox(width: 3),
+                        const Icon(Icons.volume_up,
+                            color: Colors.white, size: 14),
+                      ],
+                    ]),
+                  ),
+                ),
+            ]),
+          ),
+          const SizedBox(height: 9),
+          Text(pack.name,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                  fontWeight: FontWeight.w900, fontSize: 15)),
+          const SizedBox(height: 2),
+          Text(
+              '${pack.category} - ${pack.count} figurinhas'
+              '${pack.animated ? ' - animadas' : ''}'
+              '${pack.hasSound ? ' - com som' : ''}',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
               style: const TextStyle(color: Colors.white54, fontSize: 12)),
+          if (pack.premium) ...[
+            const SizedBox(height: 5),
+            Text(locked ? money(price) : 'Liberado pra voce',
+                style: TextStyle(
+                    color: locked ? gold : Colors.greenAccent,
+                    fontWeight: FontWeight.w900,
+                    fontSize: 13)),
+          ],
         ]),
       ),
     );
   }
 }
 
-/// Imagem real do pacote, inteira (sem cortar o personagem).
-Widget _packImage(StickerPack pack, int index) {
-  final data = pack.imageFiles[index % pack.imageFiles.length];
+Widget _stickerImage(StickerPack pack, int index) {
+  final data = pack.files[index % pack.files.length];
   return Container(
     color: const Color(0xFF101736),
     padding: const EdgeInsets.all(6),
-    child: Image.file(File(data), fit: BoxFit.contain,
-        errorBuilder: (_, __, ___) => StickerPreview(pack: pack, index: index)),
+    child: Image.file(File(data),
+        fit: BoxFit.contain,
+        errorBuilder: (_, __, ___) =>
+            const Icon(Icons.broken_image_outlined, color: Colors.white38)),
   );
 }
 
-const _channel = MethodChannel('wispsticker/whatsapp');
+/// Caixa de pagamento Pix: copia e cola + chave, igual ao WisPainel.
+class PixBox extends StatelessWidget {
+  final double amount;
+  final String title;
+  const PixBox({super.key, required this.amount, required this.title});
 
-Future<String> _filesDir() async {
-  return await _channel.invokeMethod<String>('filesDir') ?? '';
+  String get payload => pixPayload(
+      key: WispConfig.pixKey,
+      name: WispConfig.pixName,
+      city: WispConfig.pixCity,
+      amount: amount);
+
+  Future<void> _copy(BuildContext context, String text, String done) async {
+    await Clipboard.setData(ClipboardData(text: text));
+    if (context.mounted) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(done)));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      decoration: wispCard(radius: 24, premium: true),
+      padding: const EdgeInsets.all(18),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          Container(
+            padding: const EdgeInsets.all(8),
+            decoration: BoxDecoration(
+              gradient: const LinearGradient(colors: [blue, purple]),
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: const Icon(Icons.pix, color: Colors.white, size: 20),
+          ),
+          const SizedBox(width: 11),
+          Expanded(
+            child: Text(title,
+                style: const TextStyle(
+                    fontSize: 17, fontWeight: FontWeight.w900)),
+          ),
+          Text(money(amount),
+              style: const TextStyle(
+                  fontSize: 22, fontWeight: FontWeight.w900, color: gold)),
+        ]),
+        const SizedBox(height: 14),
+        Container(
+          width: double.infinity,
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(
+            color: Colors.black.withValues(alpha: 0.28),
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
+          ),
+          child: SelectableText(payload,
+              style: const TextStyle(
+                  fontFamily: 'monospace',
+                  fontSize: 12,
+                  color: Colors.white70,
+                  height: 1.35)),
+        ),
+        const SizedBox(height: 14),
+        gradButton('Copiar codigo Pix',
+            () => _copy(context, payload, 'Codigo Pix copiado'),
+            icon: Icons.copy),
+        const SizedBox(height: 10),
+        SizedBox(
+          width: double.infinity,
+          child: OutlinedButton.icon(
+            onPressed: () =>
+                _copy(context, WispConfig.pixKey, 'Chave Pix copiada'),
+            icon: const Icon(Icons.key_outlined),
+            label: const Text('Copiar chave Pix'),
+          ),
+        ),
+      ]),
+    );
+  }
 }
 
-/// Escreve as figurinhas do pacote nos arquivos internos e pede
-/// pro WhatsApp adicionar, com nome WispSticker + nome do pacote.
-Future<void> addPackToWhatsApp(StickerPack pack) async {
-  final base = await _filesDir();
-  if (base.isEmpty) throw Exception('Nao achei a pasta do app.');
-  final dir = Directory('$base/stickers/${pack.id}');
-  await dir.create(recursive: true);
-  final files = <String>[];
-  final count = pack.count.clamp(3, 30);
-  for (int i = 0; i < count; i++) {
-    final name = 's${i.toString().padLeft(2, '0')}';
-    List<int> bytes;
-    if (pack.imageFiles.isNotEmpty) {
-      final src = pack.imageFiles[i % pack.imageFiles.length];
-      // Imagem real nova ja esta quadrada 512 com contorno e vai como
-      // esta; pacote antigo (foto da galeria) e quadrado agora.
-      bytes = src.contains('/pacotes/')
-          ? await File(src).readAsBytes()
-          : await _photoSquarePng(src, whiteOutline: pack.whiteOutline);
-    } else {
-      bytes = await renderStickerPng(pack, i);
-    }
-    await File('${dir.path}/$name.png').writeAsBytes(bytes);
-    files.add('$name.webp');
-  }
-  // metadata.json com todos os pacotes ja preparados
-  final metaFile = File('$base/stickers/metadata.json');
-  Map<String, dynamic> meta = {'packs': []};
-  if (await metaFile.exists()) {
-    try { meta = Map<String, dynamic>.from(jsonDecode(await metaFile.readAsString()) as Map); } catch (_) {}
-  }
-  final list = (meta['packs'] as List? ?? [])
-      .where((e) => (e as Map)['id'] != pack.id).toList();
-  list.add({
-    'id': pack.id,
-    'name': 'WispSticker - ${pack.name}',
-    'publisher': pack.author,
-    'tray': 'tray.png',
-    'stickers': files,
-  });
-  meta['packs'] = list;
-  await metaFile.writeAsString(jsonEncode(meta));
-  await _channel.invokeMethod('addPack', {
-    'packId': pack.id,
-    'packName': 'WispSticker - ${pack.name}',
-  });
+/// Comprar pacote premium: Pix direto, depois codigo de liberacao
+/// que o dono gera no painel dele com o e-mail da conta.
+class BuyPackPage extends StatefulWidget {
+  final StickerPack pack;
+  final double price;
+  const BuyPackPage({super.key, required this.pack, required this.price});
+  @override
+  State<BuyPackPage> createState() => _BuyPackPageState();
 }
 
-/// Imagem escolhida vira figurinha quadrada 512x512: inteira, sem
-/// cortar, com contorno branco opcional em volta do personagem.
-/// Imagem com fundo transparente ganha contorno seguindo o desenho;
-/// imagem retangular ganha moldura branca arredondada.
-Future<List<int>> _photoSquarePng(String source, {bool whiteOutline = true}) async {
-  final raw = await File(source).readAsBytes();
-  final codec = await ui.instantiateImageCodec(Uint8List.fromList(raw));
-  final frame = await codec.getNextFrame();
-  final img = frame.image;
-  const size = 512.0;
-  final margin = whiteOutline ? 26.0 : 6.0;
-  final double scale = math.min((size - margin * 2) / img.width, (size - margin * 2) / img.height);
-  final double w = img.width * scale;
-  final double h = img.height * scale;
-  final dst = Rect.fromLTWH((size - w) / 2, (size - h) / 2, w, h);
-  final src = Rect.fromLTWH(0, 0, img.width.toDouble(), img.height.toDouble());
-  final recorder = ui.PictureRecorder();
-  final canvas = Canvas(recorder);
-  if (whiteOutline) {
-    // Silhueta branca deslocada em volta: vira o contorno.
-    final silhouette = Paint()
-      ..colorFilter = const ColorFilter.mode(Colors.white, BlendMode.srcIn);
-    const r = 13.0;
-    for (int i = 0; i < 16; i++) {
-      final a = i * math.pi / 8;
-      canvas.drawImageRect(img, src, dst.shift(Offset(r * math.cos(a), r * math.sin(a))), silhouette);
-    }
-    canvas.drawImageRect(img, src, dst, silhouette);
+class _BuyPackPageState extends State<BuyPackPage> {
+  final code = TextEditingController();
+  String email = '';
+  String? msg;
+  bool done = false;
+
+  @override
+  void initState() {
+    super.initState();
+    LocalAccount.currentEmail().then((v) {
+      if (mounted) setState(() => email = v);
+    });
   }
-  canvas.drawImageRect(img, src, dst, Paint()..filterQuality = FilterQuality.high);
-  final out = await recorder.endRecording().toImage(512, 512);
-  final data = await out.toByteData(format: ui.ImageByteFormat.png);
-  return data!.buffer.asUint8List();
+
+  @override
+  Widget build(BuildContext context) {
+    final pack = widget.pack;
+    return Scaffold(
+      appBar: AppBar(title: const Text('Pacote Premium')),
+      body: WispBackground(
+        child: ListView(padding: const EdgeInsets.all(16), children: [
+          Row(children: [
+            SizedBox(
+              width: 76,
+              height: 76,
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(18),
+                child: _stickerImage(pack, 0),
+              ),
+            ),
+            const SizedBox(width: 14),
+            Expanded(
+              child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(pack.name,
+                        style: const TextStyle(
+                            fontSize: 21, fontWeight: FontWeight.w900)),
+                    const SizedBox(height: 4),
+                    Text('${pack.category} - ${pack.count} figurinhas',
+                        style: const TextStyle(color: Colors.white60)),
+                    const SizedBox(height: 7),
+                    premiumBadge(),
+                  ]),
+            ),
+          ]),
+          const SizedBox(height: 20),
+          if (done)
+            Container(
+              decoration: wispCard(radius: 24),
+              padding: const EdgeInsets.all(20),
+              child: const Column(children: [
+                Icon(Icons.check_circle, color: Colors.greenAccent, size: 52),
+                SizedBox(height: 12),
+                Text('Pacote liberado!',
+                    style:
+                        TextStyle(fontSize: 21, fontWeight: FontWeight.w900)),
+                SizedBox(height: 6),
+                Text('Volta no pacote e adiciona no seu WhatsApp.',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(color: Colors.white70)),
+              ]),
+            )
+          else ...[
+            PixBox(amount: widget.price, title: 'Pagar com Pix'),
+            const SizedBox(height: 16),
+            Container(
+              decoration: wispCard(radius: 24),
+              padding: const EdgeInsets.all(18),
+              child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    sectionTitle('Ja pagou?',
+                        sub:
+                            'Manda o comprovante e o e-mail da sua conta ($email) pro Benny. Ele libera no painel dele e te manda o codigo.',
+                        icon: Icons.vpn_key_outlined),
+                    const SizedBox(height: 14),
+                    TextField(
+                      controller: code,
+                      textCapitalization: TextCapitalization.characters,
+                      decoration: fieldDeco(
+                          'Codigo de liberacao (WISP-XXXX-XXXX)',
+                          Icons.vpn_key_outlined),
+                    ),
+                    if (msg != null) ...[
+                      const SizedBox(height: 10),
+                      Text(msg!,
+                          style: const TextStyle(color: Colors.orangeAccent)),
+                    ],
+                    const SizedBox(height: 14),
+                    gradButton('Liberar pacote', () async {
+                      final ok =
+                          await Premium.redeemPack(email, pack, code.text);
+                      if (ok) {
+                        await SalesLog.add('pacote_premium', email, pack.name,
+                            widget.price, 'liberado');
+                      }
+                      setState(() {
+                        done = ok;
+                        msg = ok
+                            ? null
+                            : 'Codigo nao confere com o e-mail desta conta e este pacote.';
+                      });
+                    }, icon: Icons.lock_open, goldButton: true),
+                  ]),
+            ),
+          ],
+        ]),
+      ),
+    );
+  }
 }
 
 class PackPage extends StatefulWidget {
@@ -665,189 +1783,742 @@ class PackPage extends StatefulWidget {
 
 class _PackPageState extends State<PackPage> {
   bool busy = false;
+  bool locked = false;
+  double price = WispConfig.premiumPackPrice;
+
+  @override
+  void initState() {
+    super.initState();
+    _check();
+  }
+
+  Future<void> _check() async {
+    final email = await LocalAccount.currentEmail();
+    final general = await Premium.packPrice();
+    final open = await Premium.isPackUnlocked(email, widget.pack);
+    if (mounted) {
+      setState(() {
+        locked = !open;
+        price = widget.pack.price > 0 ? widget.pack.price : general;
+      });
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final pack = widget.pack;
     return Scaffold(
-      appBar: AppBar(title: Text(pack.name, style: const TextStyle(fontWeight: FontWeight.w800))),
-      body: Column(children: [
+      appBar: AppBar(
+          title: Text(pack.name,
+              style: const TextStyle(fontWeight: FontWeight.w800))),
+      body: WispBackground(
+        child: Column(children: [
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
-          child: Align(
-            alignment: Alignment.centerLeft,
-            child: Text('${pack.category} - por ${pack.author} - ${pack.count} figurinhas',
-                style: const TextStyle(color: Colors.white60)),
-          ),
+          child: Row(children: [
+            Expanded(
+              child: Text(
+                  '${pack.category} - por ${pack.author} - ${pack.count} figurinhas'
+                  '${pack.animated ? ' animadas' : ''}'
+                  '${pack.hasSound ? ' - com som ao apertar' : ''}',
+                  style: const TextStyle(color: Colors.white60)),
+            ),
+            if (pack.premium) premiumBadge(),
+          ]),
         ),
+        if (locked)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),
+            child: Container(
+              padding: const EdgeInsets.all(13),
+              decoration: wispCard(radius: 18, premium: true),
+              child: Row(children: [
+                const Icon(Icons.lock, color: gold),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                      'Previa do pacote Premium. Libera por ${money(price)} pra adicionar no WhatsApp.',
+                      style: const TextStyle(
+                          color: Colors.white80, height: 1.3)),
+                ),
+              ]),
+            ),
+          ),
         Expanded(
           child: GridView.builder(
             padding: const EdgeInsets.all(16),
             gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
                 crossAxisCount: 3, crossAxisSpacing: 10, mainAxisSpacing: 10),
             itemCount: pack.count,
-            itemBuilder: (_, i) => ClipRRect(
-              borderRadius: BorderRadius.circular(14),
-              child: pack.imageFiles.isNotEmpty
-                  ? _packImage(pack, i)
-                  : StickerPreview(pack: pack, index: i),
+            itemBuilder: (_, i) => RiseIn(
+              index: i,
+              child: Stack(children: [
+              Positioned.fill(
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(16),
+                  child: locked && i >= 3
+                      ? ImageFiltered(
+                          imageFilter:
+                              ui.ImageFilter.blur(sigmaX: 7, sigmaY: 7),
+                          child: _stickerImage(pack, i),
+                        )
+                      : _stickerImage(pack, i),
+                ),
+              ),
+              if (locked && i >= 3)
+                const Positioned.fill(
+                  child: Center(
+                      child: Icon(Icons.lock, color: gold, size: 26)),
+                ),
+              if (i < pack.sounds.length && pack.sounds[i].isNotEmpty)
+                const Positioned(
+                  right: 6,
+                  bottom: 6,
+                  child: Icon(Icons.volume_up, color: blue, size: 20),
+                ),
+              ]),
             ),
           ),
         ),
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 8, 16, 20),
-          child: gradButton(
+          child: locked
+              ? gradButton('Comprar pacote - ${money(price)}', () async {
+                  final email = await LocalAccount.currentEmail();
+                  await SalesLog.add('pacote_premium', email, pack.name,
+                      price, 'pedido');
+                  if (!context.mounted) return;
+                  await Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                          builder: (_) =>
+                              BuyPackPage(pack: pack, price: price)));
+                  _check();
+                }, icon: Icons.workspace_premium, goldButton: true)
+              : gradButton(
             busy ? 'Preparando...' : 'Adicionar ao WhatsApp',
-            busy ? null : () async {
-              setState(() => busy = true);
-              try {
-                await addPackToWhatsApp(pack);
-                if (mounted) {
-                  ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-                      content: Text('Confirma no WhatsApp pra salvar o pacote.')));
-                }
-              } catch (_) {
-                if (mounted) {
-                  ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-                      content: Text('Nao deu pra preparar o pacote. Tenta de novo.')));
-                }
-              } finally {
-                if (mounted) setState(() => busy = false);
-              }
-            },
+            busy
+                ? null
+                : () async {
+                    setState(() => busy = true);
+                    try {
+                      await addPackToWhatsApp(pack);
+                      if (mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(
+                                content: Text(
+                                    'Confirma no WhatsApp pra salvar o pacote.')));
+                      }
+                    } catch (_) {
+                      if (mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(
+                                content: Text(
+                                    'Nao deu pra preparar o pacote. Tenta de novo.')));
+                      }
+                    } finally {
+                      if (mounted) setState(() => busy = false);
+                    }
+                  },
             icon: Icons.chat_bubble_outline,
           ),
         ),
-      ]),
+        ]),
+      ),
     );
   }
 }
 
-/// Escolher imagens do aparelho, com previa e remover tocando no X.
-class ImageChooser extends StatelessWidget {
-  final List<String> photos;
-  final ValueChanged<List<String>> onChanged;
-  const ImageChooser({super.key, required this.photos, required this.onChanged});
+/// Editor de uma figurinha: forma do recorte, zoom, posicao,
+/// trecho do gif/video e audio opcional. Sem borda branca.
+class StickerEditor extends StatefulWidget {
+  final Draft draft;
+  const StickerEditor({super.key, required this.draft});
+  @override
+  State<StickerEditor> createState() => _StickerEditorState();
+}
 
-  Future<void> _pick() async {
-    final picked = await ImagePicker().pickMultiImage();
-    if (picked.isEmpty) return;
-    onChanged([...photos, ...picked.map((e) => e.path)].take(30).toList());
+class _StickerEditorState extends State<StickerEditor> {
+  double? duration;
+  bool pickingAudio = false;
+
+  Draft get d => widget.draft;
+
+  @override
+  void initState() {
+    super.initState();
+    if (d.animated) {
+      StickerMaker.durationOf(d.source).then((v) {
+        if (mounted) setState(() => duration = v);
+      });
+    }
+  }
+
+  Future<void> _pickAudio() async {
+    setState(() => pickingAudio = true);
+    try {
+      final path = await _channel.invokeMethod<String>('pickAudio');
+      if (path != null && path.isNotEmpty && mounted) {
+        setState(() {
+          d.audioPath = path;
+          d.useVideoAudio = false;
+        });
+      }
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+            content: Text('Nao deu pra escolher o audio agora.')));
+      }
+    } finally {
+      if (mounted) setState(() => pickingAudio = false);
+    }
+  }
+
+  Widget _preview() {
+    final isVideo = _isVideoSource(d.source);
+    Widget media;
+    if (isVideo) {
+      media = d.thumb != null
+          ? Image.file(File(d.thumb!), fit: BoxFit.cover)
+          : Container(
+              color: card,
+              child: const Center(
+                  child: Icon(Icons.play_circle_outline,
+                      color: blue, size: 64)));
+    } else {
+      media = Image.file(File(d.source),
+          fit: d.shape == 'inteira' ? BoxFit.contain : BoxFit.cover,
+          errorBuilder: (_, __, ___) =>
+              const Icon(Icons.broken_image_outlined, color: Colors.white38));
+    }
+    return AspectRatio(
+      aspectRatio: 1,
+      child: GestureDetector(
+        onScaleUpdate: (details) {
+          setState(() {
+            d.zoom = (d.zoom * details.scale).clamp(1.0, 3.0);
+            d.offX = (d.offX - details.focalPointDelta.dx / 140)
+                .clamp(-1.0, 1.0);
+            d.offY = (d.offY - details.focalPointDelta.dy / 140)
+                .clamp(-1.0, 1.0);
+          });
+        },
+        child: ClipPath(
+          clipper: _ShapeClipper(d.shape),
+          child: Container(
+            color: const Color(0xFF101736),
+            child: Transform.scale(
+              scale: d.zoom,
+              child: Transform.translate(
+                offset: Offset(-d.offX * 40, -d.offY * 40),
+                child: SizedBox.expand(child: media),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
-    return Column(children: [
-      gradButton('Escolher imagens (${photos.length})', _pick, icon: Icons.photo_library_outlined),
-      const SizedBox(height: 6),
-      const Text('Escolhe varias de uma vez. Minimo 3, maximo 30 por pacote.',
-          style: TextStyle(color: Colors.white54, fontSize: 13)),
-      const SizedBox(height: 12),
-      if (photos.isNotEmpty)
-        GridView.builder(
-          shrinkWrap: true,
-          physics: const NeverScrollableScrollPhysics(),
-          gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-              crossAxisCount: 3, crossAxisSpacing: 10, mainAxisSpacing: 10),
-          itemCount: photos.length,
-          itemBuilder: (_, i) => Stack(children: [
-            Positioned.fill(
-              child: ClipRRect(
-                borderRadius: BorderRadius.circular(14),
-                child: Container(
-                  color: const Color(0xFF101736),
-                  padding: const EdgeInsets.all(4),
-                  child: Image.file(File(photos[i]), fit: BoxFit.contain),
-                ),
-              ),
-            ),
-            Positioned(
-              top: 2,
-              right: 2,
-              child: InkWell(
-                onTap: () => onChanged([...photos]..removeAt(i)),
-                child: Container(
-                  decoration: const BoxDecoration(color: Colors.black54, shape: BoxShape.circle),
-                  padding: const EdgeInsets.all(4),
-                  child: const Icon(Icons.close, size: 16, color: Colors.white),
-                ),
-              ),
-            ),
-          ]),
+    final maxStart = duration == null
+        ? 0.0
+        : math.max(0.0, math.min(duration! - 0.5, 30.0));
+    return Scaffold(
+      appBar: AppBar(title: const Text('Editar figurinha')),
+      body: WispBackground(
+        child: ListView(padding: const EdgeInsets.all(16), children: [
+        _preview(),
+        const SizedBox(height: 8),
+        const Text('Arrasta pra posicionar e pinca pra dar zoom.',
+            textAlign: TextAlign.center,
+            style: TextStyle(color: Colors.white54, fontSize: 13)),
+        const SizedBox(height: 16),
+        const Text('Forma do recorte',
+            style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
+        const SizedBox(height: 8),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: shapes.entries
+              .map((e) => ChoiceChip(
+                    label: Text(e.value),
+                    selected: d.shape == e.key,
+                    selectedColor: purple,
+                    onSelected: (_) => setState(() => d.shape = e.key),
+                  ))
+              .toList(),
         ),
-    ]);
+        const SizedBox(height: 16),
+        Row(children: [
+          const Text('Zoom', style: TextStyle(fontWeight: FontWeight.w700)),
+          Expanded(
+            child: Slider(
+              value: d.zoom,
+              min: 1,
+              max: 3,
+              activeColor: purple,
+              onChanged: (v) => setState(() => d.zoom = v),
+            ),
+          ),
+        ]),
+        if (d.animated) ...[
+          const SizedBox(height: 8),
+          const Text('Trecho da animacao (maximo 10 segundos)',
+              style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
+          if (duration != null)
+            Text('Duracao total: ${duration!.toStringAsFixed(1)}s',
+                style: const TextStyle(color: Colors.white54, fontSize: 13)),
+          Row(children: [
+            const Text('Comeca em'),
+            Expanded(
+              child: Slider(
+                value: d.start.clamp(0.0, maxStart == 0 ? 0.0 : maxStart),
+                min: 0,
+                max: maxStart == 0 ? 0.1 : maxStart,
+                activeColor: blue,
+                onChanged: maxStart == 0
+                    ? null
+                    : (v) => setState(() => d.start = v),
+              ),
+            ),
+            Text('${d.start.toStringAsFixed(1)}s'),
+          ]),
+          Row(children: [
+            const Text('Dura'),
+            Expanded(
+              child: Slider(
+                value: d.seconds,
+                min: 1,
+                max: 10,
+                divisions: 9,
+                activeColor: blue,
+                onChanged: (v) => setState(() => d.seconds = v),
+              ),
+            ),
+            Text('${d.seconds.round()}s'),
+          ]),
+        ],
+        const SizedBox(height: 16),
+        const Text('Audio da figurinha (opcional)',
+            style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
+        const SizedBox(height: 6),
+        const Text(
+            'O som toca quando a pessoa aperta a figurinha no WhatsApp. Vale ate 10 segundos; se o audio for maior, entra so o comeco.',
+            style: TextStyle(color: Colors.white60, fontSize: 13)),
+        const SizedBox(height: 10),
+        if (_isVideoSource(d.source))
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Usar o som do video'),
+            value: d.useVideoAudio,
+            activeColor: purple,
+            onChanged: (v) => setState(() {
+              d.useVideoAudio = v;
+              if (v) d.audioPath = null;
+            }),
+          ),
+        Row(children: [
+          Expanded(
+            child: OutlinedButton.icon(
+              onPressed: pickingAudio ? null : _pickAudio,
+              icon: const Icon(Icons.library_music_outlined),
+              label: Text(d.audioPath != null
+                  ? 'Trocar audio'
+                  : 'Escolher audio do celular'),
+            ),
+          ),
+          if (d.audioPath != null)
+            IconButton(
+              icon: const Icon(Icons.close, color: Colors.redAccent),
+              tooltip: 'Tirar audio',
+              onPressed: () => setState(() => d.audioPath = null),
+            ),
+        ]),
+        if (d.audioPath != null)
+          const Padding(
+            padding: EdgeInsets.only(top: 6),
+            child: Row(children: [
+              Icon(Icons.volume_up, color: blue, size: 18),
+              SizedBox(width: 6),
+              Text('Audio escolhido pra essa figurinha',
+                  style: TextStyle(color: Colors.white70)),
+            ]),
+          ),
+        const SizedBox(height: 22),
+        gradButton('Pronto', () => Navigator.pop(context),
+            icon: Icons.check),
+        ]),
+      ),
+    );
   }
 }
 
-class CreatePack extends StatefulWidget {
-  const CreatePack({super.key});
+class _ShapeClipper extends CustomClipper<Path> {
+  final String shape;
+  _ShapeClipper(this.shape);
   @override
-  State<CreatePack> createState() => _CreatePackState();
+  Path getClip(Size size) => shapePath(shape, size);
+  @override
+  bool shouldReclip(_ShapeClipper old) => old.shape != shape;
 }
 
-class _CreatePackState extends State<CreatePack> {
+/// Montar pacote: vale pro criar (privado) e pro painel do dono.
+/// Foto, gif e video; pacote ou so parado ou so animado, como o
+/// WhatsApp exige. Cada figurinha abre no editor.
+class PackBuilder extends StatefulWidget {
+  final bool owner;
+  final List<String> sharedPaths;
+  final int sharedTotal;
+  const PackBuilder({
+    super.key,
+    required this.owner,
+    this.sharedPaths = const [],
+    this.sharedTotal = 0,
+  });
+  @override
+  State<PackBuilder> createState() => _PackBuilderState();
+}
+
+class _PackBuilderState extends State<PackBuilder> {
   final name = TextEditingController();
-  List<String> photos = [];
-  bool whiteOutline = true;
+  final category = TextEditingController(text: 'Anime');
+  final packPriceField = TextEditingController();
+  bool premiumPack = false;
+  List<Draft> drafts = [];
   bool busy = false;
-  String? error;
+  String? msg;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.sharedPaths.isNotEmpty) {
+      drafts = widget.sharedPaths.take(15).map((e) => Draft(e)).toList();
+      if (widget.sharedTotal > 15) {
+        msg =
+            'Veio ${widget.sharedTotal} midias no compartilhamento. Usei as 15 primeiras, que e o maximo por pacote.';
+      } else if (drafts.length < 3) {
+        msg =
+            'Recebi ${drafts.length} midia(s). Escolhe mais pra fechar pelo menos 3 figurinhas.';
+      }
+      _prepare(drafts);
+    }
+  }
+
+  /// Descobre WebP animado e gera previa dos videos.
+  Future<void> _prepare(List<Draft> news) async {
+    for (final d in news) {
+      if (!d.animated && await _isAnimatedWebp(d.source)) {
+        d.animated = true;
+        if (mounted) setState(() {});
+      }
+    }
+    final base = await _filesDir();
+    for (final d in news) {
+      if (_isVideoSource(d.source)) {
+        final out =
+            '$base/thumb-${DateTime.now().millisecondsSinceEpoch}-${drafts.indexOf(d)}.jpg';
+        final thumb = await StickerMaker.thumbnail(d.source, out);
+        if (thumb != null && mounted) setState(() => d.thumb = thumb);
+      }
+    }
+  }
+
+  Future<void> _pick() async {
+    final room = 15 - drafts.length;
+    if (room <= 0) {
+      setState(() => msg = 'O maximo e 15 figurinhas por pacote.');
+      return;
+    }
+    final picked = await ImagePicker().pickMultipleMedia();
+    if (picked.isEmpty) return;
+    final news = picked.take(room).map((e) => Draft(e.path)).toList();
+    setState(() {
+      drafts = [...drafts, ...news];
+      if (picked.length > room) {
+        msg =
+            'O maximo e 15 figurinhas por pacote. Usei as $room primeiras que faltavam.';
+      }
+    });
+    _prepare(news);
+  }
+
+  bool get mixed =>
+      drafts.any((d) => d.animated) && drafts.any((d) => !d.animated);
 
   Future<void> _save() async {
     if (name.text.trim().isEmpty) {
-      setState(() => error = 'Coloca o nome do seu pacote.');
+      setState(() => msg = 'Coloca o nome do pacote.');
       return;
     }
-    if (photos.length < 3) {
-      setState(() => error = 'Escolhe pelo menos 3 imagens.');
+    if (drafts.length < 3) {
+      setState(() => msg = 'Escolhe pelo menos 3 figurinhas.');
       return;
     }
-    setState(() { busy = true; error = null; });
+    if (drafts.length > 15) {
+      setState(() => msg = 'O maximo e 15 figurinhas por pacote.');
+      return;
+    }
+    if (mixed) {
+      setState(() => msg =
+          'O WhatsApp nao mistura figurinha parada com animada no mesmo pacote. Faz um pacote so de fotos e outro so de gif/video.');
+      return;
+    }
+    setState(() {
+      busy = true;
+      msg = 'Preparando figurinha 1 de ${drafts.length}...';
+    });
     try {
-      await LocalPacks.create(
-        key: LocalPacks.mineKey,
-        owner: false,
+      final pack = await LocalPacks.create(
+        key: widget.owner ? LocalPacks.ownerKey : LocalPacks.mineKey,
+        owner: widget.owner,
         name: name.text.trim(),
-        category: 'Meus pacotes',
-        sources: photos,
-        whiteOutline: whiteOutline,
+        category: widget.owner
+            ? (category.text.trim().isEmpty ? 'Anime' : category.text.trim())
+            : 'Meus pacotes',
+        drafts: drafts,
+        premium: widget.owner && premiumPack,
+        price: widget.owner && premiumPack
+            ? (double.tryParse(
+                    packPriceField.text.trim().replaceAll(',', '.')) ??
+                0)
+            : 0,
+        onProgress: (done, total) {
+          if (mounted && done < total) {
+            setState(() =>
+                msg = 'Preparando figurinha ${done + 1} de $total...');
+          }
+        },
       );
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-            content: Text('Pacote salvo neste aparelho, so pra voce.')));
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+            content: Text(widget.owner
+                ? 'Pacote "${pack.name}" ${pack.premium ? 'Premium ' : ''}entrou no catalogo deste aparelho.'
+                : 'Pacote salvo neste aparelho, so pra voce.')));
         Navigator.pop(context, true);
       }
-    } catch (_) {
-      setState(() => error = 'Nao deu pra salvar. Confere as imagens e tenta de novo.');
+    } catch (e) {
+      setState(() => msg =
+          'Nao deu pra salvar. ${e.toString().replaceAll('Exception: ', '')}');
     } finally {
       if (mounted) setState(() => busy = false);
     }
   }
 
+  Widget _draftTile(int i) {
+    final d = drafts[i];
+    final isVideo = _isVideoSource(d.source);
+    Widget media;
+    if (isVideo) {
+      media = d.thumb != null
+          ? Image.file(File(d.thumb!), fit: BoxFit.cover)
+          : Container(
+              color: card,
+              child: const Center(
+                  child:
+                      Icon(Icons.play_circle_outline, color: blue, size: 36)));
+    } else {
+      media = Image.file(File(d.source),
+          fit: BoxFit.cover,
+          errorBuilder: (_, __, ___) =>
+              const Icon(Icons.broken_image_outlined, color: Colors.white38));
+    }
+    return InkWell(
+      onTap: () async {
+        await Navigator.push(context,
+            MaterialPageRoute(builder: (_) => StickerEditor(draft: d)));
+        if (mounted) setState(() {});
+      },
+      child: Stack(children: [
+        Positioned.fill(
+          child: ClipPath(
+            clipper: _ShapeClipper(d.shape),
+            child: Container(color: const Color(0xFF101736), child: media),
+          ),
+        ),
+        Positioned(
+          left: 4,
+          bottom: 4,
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+            decoration: BoxDecoration(
+                color: Colors.black54,
+                borderRadius: BorderRadius.circular(8)),
+            child: Row(mainAxisSize: MainAxisSize.min, children: [
+              const Icon(Icons.edit_outlined, size: 13, color: Colors.white),
+              const SizedBox(width: 3),
+              Text(shapes[d.shape] ?? '',
+                  style: const TextStyle(color: Colors.white, fontSize: 11)),
+              if (d.animated) ...[
+                const SizedBox(width: 5),
+                const Icon(Icons.gif_box_outlined,
+                    size: 14, color: Colors.white),
+              ],
+              if (d.audioPath != null || d.useVideoAudio) ...[
+                const SizedBox(width: 3),
+                const Icon(Icons.volume_up, size: 14, color: Colors.white),
+              ],
+            ]),
+          ),
+        ),
+        Positioned(
+          top: 2,
+          right: 2,
+          child: InkWell(
+            onTap: () => setState(() => drafts.removeAt(i)),
+            child: Container(
+              decoration: const BoxDecoration(
+                  color: Colors.black54, shape: BoxShape.circle),
+              padding: const EdgeInsets.all(4),
+              child: const Icon(Icons.close, size: 16, color: Colors.white),
+            ),
+          ),
+        ),
+      ]),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('Criar minhas figurinhas')),
-      body: ListView(padding: const EdgeInsets.all(16), children: [
-        TextField(controller: name, decoration: fieldDeco('Nome do seu pacote', Icons.label_outline)),
+      appBar: AppBar(
+          title: Text(widget.owner
+              ? 'Novo pacote do dono'
+              : (widget.sharedPaths.isNotEmpty
+                  ? 'Pacote compartilhado'
+                  : 'Criar minhas figurinhas'))),
+      body: WispBackground(
+        child: ListView(padding: const EdgeInsets.all(16), children: [
+        if (widget.sharedPaths.isNotEmpty) ...[
+          Container(
+            decoration: wispCard(radius: 20),
+            padding: const EdgeInsets.all(14),
+            child: Row(children: [
+              Container(
+                padding: const EdgeInsets.all(9),
+                decoration: BoxDecoration(
+                  gradient: const LinearGradient(colors: [blue, purple]),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: const Icon(Icons.share_outlined,
+                    color: Colors.white, size: 20),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Text(
+                  '${drafts.length} midia(s) recebida(s) pelo compartilhamento. Da o nome do pacote, toca numa figurinha pra editar a forma e salva.',
+                  style: const TextStyle(color: Colors.white70, height: 1.35),
+                ),
+              ),
+            ]),
+          ),
+          const SizedBox(height: 16),
+        ],
+        TextField(
+            controller: name,
+            decoration: fieldDeco('Nome do pacote', Icons.label_outline)),
+        if (widget.owner) ...[
+          const SizedBox(height: 12),
+          TextField(
+              controller: category,
+              decoration: fieldDeco(
+                  'Categoria (Anime, Meses, Fofas...)',
+                  Icons.category_outlined)),
+          const SizedBox(height: 16),
+          Container(
+            decoration: wispCard(radius: 20, premium: premiumPack),
+            padding: const EdgeInsets.all(14),
+            child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text('Tipo do pacote',
+                      style: TextStyle(
+                          fontSize: 16, fontWeight: FontWeight.w900)),
+                  const SizedBox(height: 10),
+                  Row(children: [
+                    Expanded(
+                      child: ChoiceChip(
+                        label: const Text('Normal'),
+                        avatar: const Icon(Icons.emoji_emotions_outlined,
+                            size: 17),
+                        selected: !premiumPack,
+                        selectedColor: purple,
+                        onSelected: (_) =>
+                            setState(() => premiumPack = false),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: ChoiceChip(
+                        label: const Text('Premium'),
+                        avatar: const Icon(Icons.workspace_premium,
+                            size: 17, color: gold),
+                        selected: premiumPack,
+                        selectedColor: purple,
+                        onSelected: (_) =>
+                            setState(() => premiumPack = true),
+                      ),
+                    ),
+                  ]),
+                  if (premiumPack) ...[
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: packPriceField,
+                      keyboardType: const TextInputType.numberWithOptions(
+                          decimal: true),
+                      decoration: fieldDeco(
+                          'Preco deste pacote (R\$) - vazio usa o preco geral',
+                          Icons.payments_outlined),
+                    ),
+                    const SizedBox(height: 8),
+                    const Text(
+                        'Aparece com selo Premium e previa. Pra comprar, a pessoa paga no Pix e voce libera no painel.',
+                        style:
+                            TextStyle(color: Colors.white60, fontSize: 13)),
+                  ],
+                ]),
+          ),
+        ],
         const SizedBox(height: 16),
-        ImageChooser(photos: photos, onChanged: (v) => setState(() => photos = v)),
-        SwitchListTile(
-          title: const Text('Contorno branco de figurinha'),
-          subtitle: const Text('Aquele contorno branco em volta do personagem.'),
-          value: whiteOutline,
-          activeColor: purple,
-          onChanged: (v) => setState(() => whiteOutline = v),
-        ),
-        if (error != null) Text(error!, style: const TextStyle(color: Colors.orangeAccent)),
+        gradButton('Escolher foto, gif ou video (${drafts.length})', _pick,
+            icon: Icons.photo_library_outlined),
+        const SizedBox(height: 6),
+        const Text(
+            'Minimo 3, maximo 15 por pacote. Toca numa figurinha pra editar: forma, zoom, trecho e audio, sem borda branca. Pacote parado e pacote animado sao separados.',
+            style: TextStyle(color: Colors.white54, fontSize: 13)),
         const SizedBox(height: 12),
-        gradButton(busy ? 'Salvando...' : 'Salvar pacote', busy ? null : _save, icon: Icons.save_outlined),
-      ]),
+        if (drafts.isNotEmpty)
+          GridView.builder(
+            shrinkWrap: true,
+            physics: const NeverScrollableScrollPhysics(),
+            gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                crossAxisCount: 3, crossAxisSpacing: 10, mainAxisSpacing: 10),
+            itemCount: drafts.length,
+            itemBuilder: (_, i) => _draftTile(i),
+          ),
+        if (msg != null) ...[
+          const SizedBox(height: 12),
+          Text(msg!, style: const TextStyle(color: Colors.orangeAccent)),
+        ],
+        const SizedBox(height: 14),
+        gradButton(
+            busy
+                ? 'Preparando...'
+                : (widget.owner
+                    ? 'Adicionar pacote ao catalogo'
+                    : 'Salvar pacote'),
+            busy ? null : _save,
+            icon: widget.owner ? Icons.publish : Icons.save_outlined),
+        ]),
+      ),
     );
   }
 }
 
-/// Painel do dono: adicionar pacote com imagens reais do celular.
-/// O pacote entra no catalogo deste aparelho na hora, com a imagem
-/// real na capa e nas figurinhas, e a busca acha pelo nome.
+/// Painel do dono: pacotes normais e Premium, precos que ele
+/// escolhe, liberacao por e-mail (sem anuncios ou pacote Premium)
+/// e registro local de pedidos/liberacoes deste aparelho.
 class OwnerPanel extends StatefulWidget {
   const OwnerPanel({super.key});
   @override
@@ -855,13 +2526,22 @@ class OwnerPanel extends StatefulWidget {
 }
 
 class _OwnerPanelState extends State<OwnerPanel> {
-  final name = TextEditingController();
-  final category = TextEditingController(text: 'Anime');
-  List<String> photos = [];
-  bool whiteOutline = true;
-  bool busy = false;
-  String? msg;
   List<StickerPack> myOwnerPacks = [];
+  List<Map<String, dynamic>> sales = [];
+  final premiumEmail = TextEditingController();
+  final adsPriceField = TextEditingController();
+  final packPriceField = TextEditingController();
+  String target = 'sem_anuncios';
+  String? releaseCode;
+  String? releaseInfo;
+
+  @override
+  void dispose() {
+    premiumEmail.dispose();
+    adsPriceField.dispose();
+    packPriceField.dispose();
+    super.dispose();
+  }
 
   @override
   void initState() {
@@ -871,98 +2551,458 @@ class _OwnerPanelState extends State<OwnerPanel> {
 
   Future<void> _load() async {
     final list = await LocalPacks.load(LocalPacks.ownerKey, owner: true);
-    if (mounted) setState(() => myOwnerPacks = list);
+    final ads = await Premium.price();
+    final pack = await Premium.packPrice();
+    final log = await SalesLog.load();
+    if (mounted) {
+      setState(() {
+        myOwnerPacks = list;
+        sales = log;
+        adsPriceField.text = ads.toStringAsFixed(2).replaceAll('.', ',');
+        packPriceField.text = pack.toStringAsFixed(2).replaceAll('.', ',');
+        if (target != 'sem_anuncios' &&
+            !list.any((p) => p.id == target && p.premium)) {
+          target = 'sem_anuncios';
+        }
+      });
+    }
   }
 
-  Future<void> _add() async {
-    if (name.text.trim().isEmpty) {
-      setState(() => msg = 'Coloca o nome do pacote.');
+  double? _parse(TextEditingController c) =>
+      double.tryParse(c.text.trim().replaceAll(',', '.'));
+
+  Future<void> _savePrices() async {
+    final ads = _parse(adsPriceField);
+    final pack = _parse(packPriceField);
+    if (ads == null || ads <= 0 || pack == null || pack <= 0) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content: Text('Coloca valores validos nos dois precos.')));
       return;
     }
-    if (photos.length < 3) {
-      setState(() => msg = 'Escolhe pelo menos 3 imagens pro pacote.');
+    await Premium.setPrice(ads);
+    await Premium.setPackPrice(pack);
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content: Text(
+              'Precos salvos neste aparelho. Pra valer pra todo mundo, entram na proxima versao do app.')));
+    }
+  }
+
+  Future<void> _generate() async {
+    final mail = premiumEmail.text.trim().toLowerCase();
+    if (!mail.contains('@')) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content: Text('Coloca o e-mail da conta da pessoa.')));
       return;
     }
-    setState(() { busy = true; msg = null; });
-    try {
-      final pack = await LocalPacks.create(
-        key: LocalPacks.ownerKey,
-        owner: true,
-        name: name.text.trim(),
-        category: category.text.trim().isEmpty ? 'Anime' : category.text.trim(),
-        sources: photos,
-        whiteOutline: whiteOutline,
-      );
-      name.clear();
+    if (target == 'sem_anuncios') {
+      final price = await Premium.price();
+      await SalesLog.add(
+          'sem_anuncios', mail, 'Premium sem anuncios', price, 'liberado');
       setState(() {
-        photos = [];
-        msg = 'Pacote "${pack.name}" entrou no catalogo deste aparelho.';
+        releaseCode = Premium.codeFor(mail);
+        releaseInfo = 'Sem anuncios pra $mail';
       });
-      await _load();
-    } catch (_) {
-      setState(() => msg = 'Nao deu pra salvar. Confere as imagens e tenta de novo.');
-    } finally {
-      if (mounted) setState(() => busy = false);
+    } else {
+      final pack = myOwnerPacks.firstWhere((p) => p.id == target);
+      final price = pack.price > 0 ? pack.price : await Premium.packPrice();
+      await SalesLog.add('pacote_premium', mail, pack.name, price, 'liberado');
+      setState(() {
+        releaseCode = Premium.codeForPack(mail, pack.id);
+        releaseInfo = 'Pacote "${pack.name}" pra $mail';
+      });
     }
+    _load();
+  }
+
+  Future<void> _editPackPremium(StickerPack pack) async {
+    final priceField = TextEditingController(
+        text: pack.price > 0
+            ? pack.price.toStringAsFixed(2).replaceAll('.', ',')
+            : '');
+    var premium = pack.premium;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setLocal) => AlertDialog(
+          backgroundColor: card2,
+          title: Text(pack.name),
+          content: Column(mainAxisSize: MainAxisSize.min, children: [
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Pacote Premium'),
+              subtitle: const Text('Selo, previa e compra no Pix'),
+              value: premium,
+              activeColor: purple,
+              onChanged: (v) => setLocal(() => premium = v),
+            ),
+            if (premium)
+              TextField(
+                controller: priceField,
+                keyboardType:
+                    const TextInputType.numberWithOptions(decimal: true),
+                decoration: fieldDeco(
+                    'Preco deste pacote (R\$) - vazio usa o geral',
+                    Icons.payments_outlined),
+              ),
+          ]),
+          actions: [
+            TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: const Text('Cancelar')),
+            FilledButton(
+                onPressed: () => Navigator.pop(ctx, true),
+                child: const Text('Salvar')),
+          ],
+        ),
+      ),
+    );
+    if (ok == true) {
+      await LocalPacks.updatePremium(
+          pack.id, premium, premium ? (_parse(priceField) ?? 0) : 0);
+      await _load();
+    }
+  }
+
+  String _when(int ms) {
+    final d = DateTime.fromMillisecondsSinceEpoch(ms);
+    String two(int v) => v.toString().padLeft(2, '0');
+    return '${two(d.day)}/${two(d.month)} ${two(d.hour)}:${two(d.minute)}';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final premiumPacks = myOwnerPacks.where((p) => p.premium).toList();
+    return Scaffold(
+      appBar: AppBar(title: const Text('Painel do dono')),
+      body: WispBackground(
+        child: ListView(padding: const EdgeInsets.all(16), children: [
+          Container(
+            decoration: wispCard(radius: 24),
+            padding: const EdgeInsets.all(18),
+            child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  sectionTitle('Suas figurinhas, do seu jeito',
+                      sub:
+                          'Foto, gif e video do seu celular, com editor de forma, zoom, trecho e audio. Cria pacote normal ou Premium, sem borda branca.',
+                      icon: Icons.auto_awesome),
+                  const SizedBox(height: 16),
+                  gradButton('Adicionar pacote com minhas figurinhas',
+                      () async {
+                    final created = await Navigator.push<bool>(
+                        context,
+                        MaterialPageRoute(
+                            builder: (_) =>
+                                const PackBuilder(owner: true)));
+                    if (created == true) _load();
+                  }, icon: Icons.add_photo_alternate_outlined),
+                ]),
+          ),
+          const SizedBox(height: 18),
+          Container(
+            decoration: wispCard(radius: 24, premium: true),
+            padding: const EdgeInsets.all(18),
+            child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  sectionTitle('Seus precos',
+                      sub:
+                          'Voce escolhe quanto custa acabar com os anuncios e quanto custam as figurinhas Premium.',
+                      icon: Icons.payments_outlined),
+                  const SizedBox(height: 14),
+                  TextField(
+                    controller: adsPriceField,
+                    keyboardType: const TextInputType.numberWithOptions(
+                        decimal: true),
+                    decoration: fieldDeco(
+                        'Acabar com anuncios (R\$)', Icons.block_outlined),
+                  ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: packPriceField,
+                    keyboardType: const TextInputType.numberWithOptions(
+                        decimal: true),
+                    decoration: fieldDeco(
+                        'Figurinhas Premium - preco geral (R\$)',
+                        Icons.workspace_premium),
+                  ),
+                  const SizedBox(height: 6),
+                  const Text(
+                      'Cada pacote Premium pode ter preco proprio na hora de criar ou tocando no selo dele aqui embaixo.',
+                      style: TextStyle(color: Colors.white54, fontSize: 13)),
+                  const SizedBox(height: 14),
+                  gradButton('Salvar precos', _savePrices,
+                      icon: Icons.save_outlined),
+                ]),
+          ),
+          const SizedBox(height: 18),
+          Container(
+            decoration: wispCard(radius: 24),
+            padding: const EdgeInsets.all(18),
+            child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  sectionTitle('Liberar pra quem pagou',
+                      sub:
+                          'A pessoa paga o Pix, te manda o e-mail da conta, voce escolhe o que liberar, gera o codigo e manda pra ela colar no app.',
+                      icon: Icons.vpn_key_outlined),
+                  const SizedBox(height: 14),
+                  TextField(
+                    controller: premiumEmail,
+                    keyboardType: TextInputType.emailAddress,
+                    decoration: fieldDeco(
+                        'E-mail da conta de quem pagou', Icons.mail_outline),
+                  ),
+                  const SizedBox(height: 12),
+                  DropdownButtonFormField<String>(
+                    value: target,
+                    dropdownColor: card2,
+                    decoration:
+                        fieldDeco('O que liberar', Icons.lock_open_outlined),
+                    items: [
+                      const DropdownMenuItem(
+                          value: 'sem_anuncios',
+                          child: Text('Premium sem anuncios')),
+                      ...premiumPacks.map((p) => DropdownMenuItem(
+                          value: p.id,
+                          child: Text('Pacote Premium: ${p.name}'))),
+                    ],
+                    onChanged: (v) =>
+                        setState(() => target = v ?? 'sem_anuncios'),
+                  ),
+                  if (premiumPacks.isEmpty) ...[
+                    const SizedBox(height: 8),
+                    const Text(
+                        'Nenhum pacote Premium ainda. Cria um pacote Premium pra ele aparecer aqui.',
+                        style: TextStyle(color: Colors.white54, fontSize: 13)),
+                  ],
+                  const SizedBox(height: 14),
+                  gradButton('Gerar codigo de liberacao', _generate,
+                      icon: Icons.vpn_key_outlined, goldButton: true),
+                  if (releaseCode != null) ...[
+                    const SizedBox(height: 14),
+                    Text(releaseInfo ?? '',
+                        style: const TextStyle(color: Colors.white70)),
+                    const SizedBox(height: 8),
+                    Row(children: [
+                      Expanded(
+                        child: SelectableText(releaseCode!,
+                            style: const TextStyle(
+                                fontSize: 22,
+                                fontWeight: FontWeight.w900,
+                                letterSpacing: 1)),
+                      ),
+                      OutlinedButton.icon(
+                        onPressed: () async {
+                          await Clipboard.setData(
+                              ClipboardData(text: releaseCode!));
+                          if (mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                                const SnackBar(
+                                    content: Text(
+                                        'Codigo copiado. Manda pra pessoa.')));
+                          }
+                        },
+                        icon: const Icon(Icons.copy),
+                        label: const Text('Copiar'),
+                      ),
+                    ]),
+                  ],
+                ]),
+          ),
+          const SizedBox(height: 22),
+          sectionTitle('Pacotes que voce adicionou',
+              icon: Icons.collections_bookmark_outlined),
+          const SizedBox(height: 10),
+          if (myOwnerPacks.isEmpty)
+            const Text(
+                'Nenhum ainda. O primeiro que voce adicionar aparece aqui e no catalogo.',
+                style: TextStyle(color: Colors.white54)),
+          ...myOwnerPacks.map((pack) => Padding(
+                padding: const EdgeInsets.only(bottom: 10),
+                child: Container(
+                  decoration: wispCard(radius: 18, premium: pack.premium),
+                  child: ListTile(
+                    leading: SizedBox(
+                      width: 54,
+                      height: 54,
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(13),
+                        child: _stickerImage(pack, 0),
+                      ),
+                    ),
+                    title: Row(children: [
+                      Flexible(
+                          child: Text(pack.name,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                  fontWeight: FontWeight.w800))),
+                      if (pack.premium) ...[
+                        const SizedBox(width: 8),
+                        premiumBadge(),
+                      ],
+                    ]),
+                    subtitle: Text(
+                        '${pack.category} - ${pack.count} figurinhas${pack.animated ? ' animadas' : ''}${pack.hasSound ? ' - com som' : ''}'
+                        '${pack.premium ? ' - ${pack.price > 0 ? money(pack.price) : 'preco geral'}' : ''}'),
+                    trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+                      IconButton(
+                        icon: Icon(Icons.workspace_premium,
+                            color: pack.premium ? gold : Colors.white38),
+                        tooltip: 'Normal ou Premium e preco',
+                        onPressed: () => _editPackPremium(pack),
+                      ),
+                      IconButton(
+                        icon: const Icon(Icons.delete_outline,
+                            color: Colors.redAccent),
+                        onPressed: () async {
+                          await LocalPacks.remove(
+                              LocalPacks.ownerKey, pack.id);
+                          await _load();
+                        },
+                      ),
+                    ]),
+                    onTap: () => Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                            builder: (_) => PackPage(pack: pack))),
+                  ),
+                ),
+              )),
+          const SizedBox(height: 14),
+          sectionTitle('Pedidos e liberacoes',
+              sub:
+                  'Registro deste aparelho: quem voce liberou aqui, o que foi e por quanto. Sem servidor, pedido de outro celular nao chega sozinho aqui; a pessoa te chama com o comprovante e o e-mail.',
+              icon: Icons.receipt_long_outlined),
+          const SizedBox(height: 10),
+          if (sales.isEmpty)
+            const Text('Nada ainda. Quando voce liberar alguem, aparece aqui.',
+                style: TextStyle(color: Colors.white54)),
+          ...sales.map((e) => Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: Container(
+                  decoration: wispCard(radius: 16),
+                  child: ListTile(
+                    leading: Icon(
+                        e['type'] == 'sem_anuncios'
+                            ? Icons.block_outlined
+                            : Icons.workspace_premium,
+                        color: gold),
+                    title: Text(
+                        '${e['item']} - ${money((e['price'] as num?)?.toDouble() ?? 0)}',
+                        style: const TextStyle(fontWeight: FontWeight.w800)),
+                    subtitle: Text(
+                        '${e['email']} - ${e['status']} - ${_when((e['at'] as num?)?.toInt() ?? 0)}'),
+                  ),
+                ),
+              )),
+          const SizedBox(height: 20),
+        ]),
+      ),
+    );
+  }
+}
+
+/// Configuracoes: Premium sem anuncios com Pix copia e cola,
+/// igual ao WisPainel, e codigo de liberacao do dono.
+class SettingsPage extends StatefulWidget {
+  const SettingsPage({super.key});
+  @override
+  State<SettingsPage> createState() => _SettingsPageState();
+}
+
+class _SettingsPageState extends State<SettingsPage> {
+  final code = TextEditingController();
+  String email = '';
+  bool premium = false;
+  double price = WispConfig.premiumPrice;
+  String? msg;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    email = await LocalAccount.currentEmail();
+    premium = await Premium.isPremium(email);
+    price = await Premium.price();
+    if (mounted) setState(() {});
   }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('Painel do dono')),
-      body: ListView(padding: const EdgeInsets.all(16), children: [
-        const Text('Novo pacote com imagens', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800)),
-        const SizedBox(height: 6),
-        const Text('Escolhe as imagens dos personagens no seu celular. Elas viram as figurinhas do pacote, sem frase nenhuma.',
-            style: TextStyle(color: Colors.white60)),
-        const SizedBox(height: 14),
-        TextField(controller: name, decoration: fieldDeco('Nome do pacote', Icons.label_outline)),
-        const SizedBox(height: 12),
-        TextField(controller: category, decoration: fieldDeco('Categoria (Anime, Meses, Fofas...)', Icons.category_outlined)),
-        const SizedBox(height: 16),
-        ImageChooser(photos: photos, onChanged: (v) => setState(() => photos = v)),
-        SwitchListTile(
-          title: const Text('Contorno branco de figurinha'),
-          subtitle: const Text('Aquele contorno branco em volta do personagem.'),
-          value: whiteOutline,
-          activeColor: purple,
-          onChanged: (v) => setState(() => whiteOutline = v),
+      appBar: AppBar(title: const Text('Configuracoes')),
+      body: WispBackground(
+        child: ListView(padding: const EdgeInsets.all(16), children: [
+        Container(
+          decoration: wispCard(radius: 24, premium: premium),
+          padding: const EdgeInsets.all(18),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Row(children: [
+              Icon(premium ? Icons.workspace_premium : Icons.star_outline,
+                  color: purple),
+              const SizedBox(width: 8),
+              const Text('Premium sem anuncios',
+                  style:
+                      TextStyle(fontSize: 19, fontWeight: FontWeight.w900)),
+            ]),
+            const SizedBox(height: 8),
+            if (premium)
+              const Text(
+                  'Voce ja e Premium neste aparelho. Nenhum anuncio aparece pra voce.',
+                  style: TextStyle(color: Colors.white70))
+            else ...[
+              Text(
+                  'Paga uma vez no Pix e some o anuncio do app. Depois do pagamento, pede seu codigo de liberacao pro Benny e cola aqui embaixo.',
+                  style: const TextStyle(color: Colors.white70)),
+              const SizedBox(height: 16),
+              PixBox(amount: price, title: 'Pagar com Pix'),
+              const SizedBox(height: 20),
+              TextField(
+                controller: code,
+                textCapitalization: TextCapitalization.characters,
+                decoration: fieldDeco(
+                    'Codigo de liberacao (WISP-XXXX-XXXX)',
+                    Icons.vpn_key_outlined),
+              ),
+              if (msg != null) ...[
+                const SizedBox(height: 10),
+                Text(msg!,
+                    style: const TextStyle(color: Colors.orangeAccent)),
+              ],
+              const SizedBox(height: 14),
+              gradButton('Liberar Premium', () async {
+                final ok = await Premium.redeem(email, code.text);
+                if (ok) {
+                  await SalesLog.add('sem_anuncios', email,
+                      'Premium sem anuncios', price, 'liberado');
+                }
+                setState(() {
+                  premium = ok || premium;
+                  msg = ok
+                      ? null
+                      : 'Codigo nao confere com o e-mail desta conta. Confere e tenta de novo.';
+                });
+                if (ok && mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+                      content: Text('Premium liberado. Sem anuncios!')));
+                }
+              }, icon: Icons.workspace_premium),
+            ],
+          ]),
         ),
-        if (msg != null) ...[
-          const SizedBox(height: 10),
-          Text(msg!, style: const TextStyle(color: Colors.orangeAccent)),
-        ],
-        const SizedBox(height: 14),
-        gradButton(busy ? 'Salvando...' : 'Adicionar pacote ao catalogo', busy ? null : _add, icon: Icons.publish),
-        const SizedBox(height: 26),
-        const Text('Pacotes que voce adicionou', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800)),
-        const SizedBox(height: 8),
-        if (myOwnerPacks.isEmpty)
-          const Text('Nenhum ainda. O primeiro que voce adicionar aparece aqui e no catalogo.',
-              style: TextStyle(color: Colors.white54)),
-        ...myOwnerPacks.map((pack) => ListTile(
-              contentPadding: EdgeInsets.zero,
-              leading: SizedBox(
-                width: 52,
-                height: 52,
-                child: ClipRRect(
-                  borderRadius: BorderRadius.circular(12),
-                  child: _packImage(pack, 0),
-                ),
-              ),
-              title: Text(pack.name),
-              subtitle: Text('${pack.category} - ${pack.count} figurinhas'),
-              trailing: IconButton(
-                icon: const Icon(Icons.delete_outline, color: Colors.redAccent),
-                onPressed: () async {
-                  await LocalPacks.remove(LocalPacks.ownerKey, pack.id);
-                  await _load();
-                },
-              ),
-              onTap: () => Navigator.push(context,
-                  MaterialPageRoute(builder: (_) => PackPage(pack: pack))),
-            )),
-      ]),
+        const SizedBox(height: 16),
+        Text('Conta: $email',
+            style: const TextStyle(color: Colors.white54)),
+        const SizedBox(height: 6),
+        const Text('WispSticker ${WispConfig.version} - Feito por Benny',
+            style: TextStyle(color: Colors.white38)),
+        ]),
+      ),
     );
   }
 }

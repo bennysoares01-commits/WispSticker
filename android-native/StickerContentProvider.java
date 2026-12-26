@@ -73,21 +73,26 @@ public class StickerContentProvider extends ContentProvider {
                 c.addRow(new Object[]{
                         p.optString("id"), p.optString("name"), p.optString("publisher", "Benny"),
                         p.optString("tray", "tray.png"), "", "", "", "", "", "",
-                        "1", 0, 0});
+                        p.optString("version", "1"), 0,
+                        p.optBoolean("animated", false) ? 1 : 0});
             }
             return c;
         }
         if (code == STICKERS) {
-            MatrixCursor c = new MatrixCursor(new String[]{"sticker_file_name", "sticker_emoji"});
+            MatrixCursor c = new MatrixCursor(new String[]{
+                    "sticker_file_name", "sticker_emoji", "sticker_sound_file_name"});
             String id = uri.getPathSegments().get(1);
             JSONArray packs = packs();
             for (int i = 0; i < packs.length(); i++) {
                 JSONObject p = packs.optJSONObject(i);
                 if (p == null || !id.equals(p.optString("id"))) continue;
                 JSONArray files = p.optJSONArray("stickers");
+                JSONArray sounds = p.optJSONArray("sounds");
                 if (files != null) {
                     for (int j = 0; j < files.length(); j++) {
-                        c.addRow(new Object[]{files.optString(j), ""});
+                        String sound = sounds == null ? "" : sounds.optString(j, "");
+                        c.addRow(new Object[]{files.optString(j), "",
+                                sound == null || sound.isEmpty() ? null : sound});
                     }
                 }
             }
@@ -105,6 +110,8 @@ public class StickerContentProvider extends ContentProvider {
         if (code == ASSET) {
             String name = uri.getLastPathSegment();
             if (name != null && name.endsWith(".png")) return "image/png";
+            if (name != null && name.endsWith(".opus")) return "audio/ogg";
+            if (name != null && name.endsWith(".m4a")) return "audio/mp4";
             return "image/webp";
         }
         return null;

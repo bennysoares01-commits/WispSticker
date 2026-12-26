@@ -36,6 +36,23 @@ jobs:
           '''
           if 'StickerContentProvider' not in t:
               t = t.replace('</application>', provider + '    </application>')
+          # Compartilhar pro app: aparece no compartilhar do WhatsApp e
+          # de outros apps pra imagem/gif/video, uma ou varias midias.
+          share_filters = '''        <intent-filter android:label="WispSticker">
+              <action android:name="android.intent.action.SEND" />
+              <category android:name="android.intent.category.DEFAULT" />
+              <data android:mimeType="image/*" />
+              <data android:mimeType="video/*" />
+          </intent-filter>
+          <intent-filter android:label="WispSticker">
+              <action android:name="android.intent.action.SEND_MULTIPLE" />
+              <category android:name="android.intent.category.DEFAULT" />
+              <data android:mimeType="image/*" />
+              <data android:mimeType="video/*" />
+          </intent-filter>
+          '''
+          if 'android.intent.action.SEND_MULTIPLE' not in t:
+              t = t.replace('</activity>', share_filters + '        </activity>', 1)
           m.write_text(t)
           print('manifest ok')
           PYEOF

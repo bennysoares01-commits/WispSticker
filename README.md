@@ -1,39 +1,84 @@
 # WispSticker
 
-Versao 0.3.1 - pacotes de figurinhas pra galera, by Benny.
+Versao 0.6.0 - pacotes de figurinhas pra galera, by Benny.
 
-App 100% no aparelho.
-Catalogo embutido com 85 pacotes e 1020 figurinhas - animes
-variados, 12 dos meses do ano, fofas, animais, zoeira, datas,
-futebol, musica, escola, games, amor, atitude e comida - com
-personagem desenhado e expressivo, sem frase escrita na figurinha.
-Busca por nome, categoria ou palavra do tema, sem precisar de acento.
+App 100% no aparelho, sem servidor e sem curtidas. O app comeca
+sem pacotes de exemplo: as figurinhas sao as que o dono coloca no
+painel dele e as que cada pessoa cria. Busca por nome e categoria.
 
-Painel do dono (so o e-mail dele): adicionar pacote escolhendo
-imagens reais do celular, nome e categoria. As imagens viram as
-figurinhas (quadradas 512x512, contorno branco opcional), entram
-no catalogo deste aparelho com a imagem real na capa e a busca
-acha pelo nome. Pacotes novos pra todo mundo entram em atualizacao
-do app.
+Criar figurinhas e painel do dono usam o mesmo editor:
+- Escolher foto, gif ou video do celular (3 a 15 por pacote).
+- Tocar numa figurinha abre o editor: forma do recorte (quadrado,
+  inteira, circulo, coracao, estrela, arredondado), zoom e posicao
+  arrastando/pincando, trecho do gif/video (comeco e duracao, ate
+  10 segundos) e audio opcional por figurinha.
+- Nenhuma figurinha com borda branca.
+- Pacote parado e pacote animado sao separados, como o WhatsApp
+  exige: nao mistura foto com gif/video no mesmo pacote.
 
-Criar as proprias figurinhas com imagens do celular, nome do
-pacote e contorno branco opcional: fica privado neste aparelho.
-Adicionar pacote ao WhatsApp com nome WispSticker + nome do pacote.
+Formatos que o WhatsApp aceita, ja preparados pelo app:
+- Parada: WebP 512x512 ate 100KB.
+- Animada (gif/video): WebP animado 512x512 ate 500KB e 10s,
+  qualidade ajustada sozinha ate caber.
+- Audio: .opus mono ate 10s por figurinha, toca quando a pessoa
+  aperta a figurinha no WhatsApp. Da pra escolher um audio do
+  celular ou usar o som do proprio video. Precisa do WhatsApp
+  atualizado (Android 2.26.48.10 ou mais novo); em versao antiga
+  o pacote entra sem som.
+
+Compartilhar pro app (v0.6.0): o WispSticker aparece no
+compartilhar do Android pra imagem, gif e video. No WhatsApp, e
+segurar nas figurinhas, compartilhar e escolher o WispSticker:
+ele abre direto na criacao do pacote com as midias ja carregadas
+(ate 15 por pacote; se vier mais, usa as 15 primeiras e avisa).
+Se quem compartilha e o dono, abre como pacote do dono, Normal ou
+Premium com preco; pra outra pessoa, pacote dela. Figurinha
+animada compartilhada em WebP e reconhecida como animada. Sem
+servidor e sem bot: tudo acontece neste aparelho. Pacote precisa
+de pelo menos 3 figurinhas; se compartilhar 1 ou 2, da pra
+completar escolhendo mais na tela de criacao.
+
 Login com e-mail e senha guardados no aparelho (senha so em hash
-com sal). Botao flutuante pro canal do criador e espaco de anuncio
-pronto embaixo.
+com sal), painel do dono so pro e-mail dele, botao flutuante pro
+canal do criador e espaco de anuncio pronto embaixo.
+
+Premium sem anuncios nas configuracoes e figurinhas Premium:
+no painel do dono, criar pacote normal ou Premium (preco proprio
+ou preco geral). Pacote Premium aparece com selo e previa (as 3
+primeiras visiveis, o resto borrado com cadeado); apertar pra
+comprar vai direto pra tela do Pix copia e cola (BR Code com
+CRC16) e chave Pix pra copiar, igual ao WisPainel. A pessoa paga,
+o dono libera no painel dele escolhendo o e-mail e o que liberar
+(sem anuncios ou um pacote Premium), gera o codigo, ela cola no
+app e libera. O dono escolhe os dois valores no painel: acabar
+com anuncios e figurinhas Premium (geral e/ou por pacote; pacote
+existente muda tocando no selo dele no painel). Pedidos e
+liberacoes ficam registrados no painel. Sem servidor: o registro
+e deste aparelho e pedido de outro celular nao chega sozinho; a
+pessoa chama o dono com comprovante e e-mail. Precos padrao no
+config do projeto; ajuste no painel vale neste aparelho, pra todo
+mundo entra na proxima versao. Visual azul/roxo profissional:
+fundo com brilho, cards com gradiente/sombra, selo Premium
+dourado e entrada suave dos cards. Adicionar pacote ao WhatsApp
+com nome WispSticker + nome do pacote.
 
 ## Como compilar
 
 Push pra branch main do repositorio WispSticker no GitHub; o Actions
 compila e publica o artefato WispSticker-APK. Instalar por cima
-mantem conta, pacotes criados e pacotes do dono deste aparelho.
+mantem conta e pacotes deste aparelho. Pacotes criados em versoes
+anteriores continuam abrindo; se algum tinha contorno branco
+antigo, ele ja esta gravado na imagem daquele pacote.
 
-## Honestidade da v0.3.1
+## Honestidade da v0.6.0
 
-- Adicionar pacote usa a integracao oficial de sticker packs do
-  WhatsApp Android; so o aparelho confirma no WhatsApp real.
-- Figurinha com audio: o WhatsApp ainda nao permite audio dentro de
-  pacote de figurinhas; os pacotes vao sem som por enquanto.
+- Gif/video e audio sao convertidos no aparelho com FFmpeg
+  embutido; o app fica maior por causa disso.
+- So o aparelho confirma: compilar no Actions, o WispSticker
+  aparecendo no compartilhar do WhatsApp e abrindo o pacote com
+  as figurinhas compartilhadas, visual novo,
+  pacote Premium bloqueado/comprado/liberado, editar uma
+  figurinha de cada forma, pacote animado de gif e de video
+  entrando no WhatsApp real e o som tocando ao apertar.
 - Anuncios: o espaco do banner esta pronto embaixo; o codigo de
   anuncio entra depois.
