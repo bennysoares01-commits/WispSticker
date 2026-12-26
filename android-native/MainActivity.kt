@@ -5,6 +5,7 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
+import android.provider.OpenableColumns
 import android.os.Build
 import android.webkit.MimeTypeMap
 import io.flutter.embedding.android.FlutterActivity
@@ -45,6 +46,34 @@ class MainActivity : FlutterActivity() {
                         intent.addCategory(Intent.CATEGORY_OPENABLE)
                         intent.type = "audio/*"
                         startActivityForResult(intent, 201)
+                    }
+                    "encodeWebp" -> {
+                        // Um quadro PNG 512 vira WebP pelo proprio Android;
+                        // o Flutter monta os quadros no WebP animado.
+                        try {
+                            val png = call.argument<ByteArray>("png")
+                            val quality = call.argument<Int>("quality") ?: 60
+                            val bmp = if (png == null) null else
+                                BitmapFactory.decodeByteArray(png, 0, png.size)
+                            if (bmp == null) {
+                                result.success(null)
+                            } else {
+                                val baos = ByteArrayOutputStream()
+                                if (Build.VERSION.SDK_INT >= 30) {
+                                    bmp.compress(
+                                        Bitmap.CompressFormat.WEBP_LOSSY,
+                                        quality, baos)
+                                } else {
+                                    @Suppress("DEPRECATION")
+                                    bmp.compress(
+                                        Bitmap.CompressFormat.WEBP,
+                                        quality, baos)
+                                }
+                                result.success(baos.toByteArray())
+                            }
+                        } catch (e: Exception) {
+                            result.success(null)
+                        }
                     }
                     "addPack" -> {
                         try {
@@ -179,7 +208,28 @@ class MainActivity : FlutterActivity() {
                 return
             }
             try {
-                val out = File(cacheDir, "audio-${System.currentTimeMillis()}.bin")
+                // Mantem a extensao de verdade (.opus, .mp3...): o app
+                // so aceita audio .opus pronto pra figurinha com som.
+                var ext = ""
+                try {
+                    contentResolver.query(
+                        uri, arrayOf(OpenableColumns.DISPLAY_NAME),
+                        null, null, null)?.use { cursor ->
+                        if (cursor.moveToFirst()) {
+                            val name = cursor.getString(0) ?: ""
+                            ext = name.substringAfterLast('.', "").lowercase()
+                        }
+                    }
+                } catch (_: Exception) {
+                }
+                if (ext.isEmpty() || ext.length > 5) {
+                    val type = contentResolver.getType(uri) ?: ""
+                    ext = MimeTypeMap.getSingleton()
+                        .getExtensionFromMimeType(type) ?: "bin"
+                    if (type.startsWith("audio/ogg")) ext = "opus"
+                }
+                val out = File(
+                    cacheDir, "audio-${System.currentTimeMillis()}.$ext")
                 contentResolver.openInputStream(uri)?.use { input ->
                     FileOutputStream(out).use { fos -> input.copyTo(fos) }
                 }

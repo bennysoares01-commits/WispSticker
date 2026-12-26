@@ -1,33 +1,43 @@
 # WispSticker
 
-Versao 0.6.2 - pacotes de figurinhas pra galera, by Benny.
+Versao 0.7.0 - pacotes de figurinhas pra galera, by Benny.
+
+App leve (v0.7.0): saiu o conversor pesado que deixava o APK com
+98MB. Video da galeria nao vira figurinha dentro do app (se
+compartilhar um video pro WispSticker, ele avisa); gif e
+figurinha animada compartilhada do WhatsApp continuam animadas.
+O APK agora sai separado por arquitetura (arm64 e arm): no
+Galaxy instala o app-arm64-v8a-release.apk.
 
 App 100% no aparelho, sem servidor e sem curtidas. O app comeca
 sem pacotes de exemplo: as figurinhas sao as que o dono coloca no
 painel dele e as que cada pessoa cria. Busca por nome e categoria.
 
 Criar figurinhas e painel do dono usam o mesmo editor:
-- Escolher foto, gif ou video do celular (3 a 15 por pacote).
+- Escolher foto ou gif do celular (3 a 15 por pacote).
 - Tocar numa figurinha abre o editor: forma do recorte (quadrado,
   inteira, circulo, coracao, estrela, arredondado), zoom e posicao
-  arrastando/pincando, trecho do gif/video (comeco e duracao, ate
-  10 segundos) e audio opcional por figurinha.
+  arrastando/pincando, trecho do gif/animada (comeco e duracao,
+  ate 10 segundos) e audio .opus opcional por figurinha.
 - Nenhuma figurinha com borda branca.
 - Pacote parado e pacote animado sao separados, como o WhatsApp
-  exige: nao mistura foto com gif/video no mesmo pacote.
+  exige: nao mistura foto com gif/animada no mesmo pacote.
 
 Formatos que o WhatsApp aceita, ja preparados pelo app:
 - Parada: WebP 512x512 ate 100KB.
-- Animada (gif/video): WebP animado 512x512 ate 500KB e 10s,
-  qualidade ajustada sozinha ate caber.
-- Audio: .opus mono ate 10s por figurinha, toca quando a pessoa
-  aperta a figurinha no WhatsApp. Da pra escolher um audio do
-  celular ou usar o som do proprio video. Precisa do WhatsApp
+- Animada (gif ou figurinha animada compartilhada): WebP animado
+  512x512 ate 500KB e 10s, qualidade/quadros ajustados sozinhos
+  ate caber, sem conversor pesado.
+- Audio: .opus pronto por figurinha (formato dos audios do
+  WhatsApp, de preferencia ate 10s), toca quando a pessoa aperta
+  a figurinha no WhatsApp. Outro formato (mp3, m4a) nao entra,
+  porque nao ha conversor no app leve. Precisa do WhatsApp
   atualizado (Android 2.26.48.10 ou mais novo); em versao antiga
   o pacote entra sem som.
 
 Compartilhar pro app (v0.6.0): o WispSticker aparece no
-compartilhar do Android pra imagem, gif e video. No WhatsApp, e
+compartilhar do Android pra imagem e gif (video so pra avisar
+que nao vira figurinha). No WhatsApp, e
 segurar nas figurinhas, compartilhar e escolher o WispSticker:
 ele abre direto na criacao do pacote com as midias ja carregadas
 (ate 15 por pacote; se vier mais, usa as 15 primeiras e avisa).
@@ -80,15 +90,17 @@ mantem conta e pacotes deste aparelho. Pacotes criados em versoes
 anteriores continuam abrindo; se algum tinha contorno branco
 antigo, ele ja esta gravado na imagem daquele pacote.
 
-## Honestidade da v0.6.2
+## Honestidade da v0.7.0
 
-- Gif/video e audio sao convertidos no aparelho com FFmpeg
-  embutido; o app fica maior por causa disso.
+- Sem conversor pesado: gif vira WebP animado com os quadros
+  decodificados pelo Flutter e comprimidos pelo Android; audio
+  so .opus pronto; video da galeria nao vira figurinha.
 - So o aparelho confirma: compilar no Actions, o WispSticker
   aparecendo no compartilhar do WhatsApp e abrindo o pacote com
   as figurinhas compartilhadas, visual novo,
   pacote Premium bloqueado/comprado/liberado, editar uma
-  figurinha de cada forma, pacote animado de gif e de video
-  entrando no WhatsApp real e o som tocando ao apertar.
+  figurinha de cada forma, pacote animado de gif e de figurinha
+  compartilhada entrando no WhatsApp real, o aviso ao compartilhar
+  video, o tamanho final do APK e o som tocando ao apertar.
 - Anuncios: o espaco do banner esta pronto embaixo; o codigo de
   anuncio entra depois.

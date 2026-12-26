@@ -4,9 +4,6 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 import 'package:crypto/crypto.dart';
-import 'package:ffmpeg_kit_flutter_new/ffmpeg_kit.dart';
-import 'package:ffmpeg_kit_flutter_new/ffprobe_kit.dart';
-import 'package:ffmpeg_kit_flutter_new/return_code.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
@@ -187,11 +184,20 @@ String _norm(String s) {
   return out;
 }
 
-bool _isAnimatedSource(String path) {
+/// Animada sem conversor pesado: gif da galeria e figurinha animada
+/// compartilhada em WebP (detectada em _isAnimatedWebp). Video da
+/// galeria nao vira figurinha dentro do app, pra ele ficar leve.
+bool _isAnimatedSource(String path) => path.toLowerCase().endsWith('.gif');
+
+const videoWarning =
+    'Video da galeria nao vira figurinha dentro do app, pra ele ficar leve. '
+    'Usa um gif, ou compartilha uma figurinha animada pronta do WhatsApp pro WispSticker.';
+
+/// Som da figurinha sem conversor: so audio .opus/.ogg ja pronto
+/// (o formato dos audios do WhatsApp) entra como esta.
+bool _isOpusAudio(String path) {
   final p = path.toLowerCase();
-  return p.endsWith('.gif') || p.endsWith('.mp4') || p.endsWith('.mov') ||
-      p.endsWith('.webm') || p.endsWith('.mkv') || p.endsWith('.avi') ||
-      p.endsWith('.3gp');
+  return p.endsWith('.opus') || p.endsWith('.ogg');
 }
 
 bool _isVideoSource(String path) {
@@ -270,7 +276,7 @@ class SharedInbox {
 }
 
 /// Pacote guardado no aparelho. As figurinhas ja ficam prontas nos
-/// arquivos internos: PNG 512 (parada) ou WebP animado 512 (gif/video),
+/// arquivos internos: PNG 512 (parada) ou WebP animado 512 (gif/WebP),
 /// sem borda branca. Som opcional por figurinha em .opus.
 class StickerPack {
   final String id;
@@ -313,11 +319,9 @@ class Draft {
   double zoom;
   double offX; // -1..1
   double offY;
-  double start; // segundos (gif/video)
+  double start; // segundos (gif/WebP animado)
   double seconds; // duracao escolhida, maximo 10
-  String? audioPath; // audio escolhido pra essa figurinha
-  bool useVideoAudio;
-  String? thumb; // previa de video
+  String? audioPath; // audio .opus escolhido pra essa figurinha
   Draft(this.source)
       : animated = _isAnimatedSource(source),
         shape = 'quadrado',
@@ -325,8 +329,7 @@ class Draft {
         offX = 0,
         offY = 0,
         start = 0,
-        seconds = 5,
-        useVideoAudio = false;
+        seconds = 5;
 }
 
 const shapes = <String, String>{
@@ -581,58 +584,133 @@ Future<String> _filesDir() async {
   return await _channel.invokeMethod<String>('filesDir') ?? '';
 }
 
-/// Processamento das figurinhas: foto vira PNG 512 recortado na forma
-/// escolhida, sem borda branca; gif/video vira WebP animado 512 dentro
-/// do limite do WhatsApp (500KB, ate 10s); audio vira .opus ate 10s.
+/// Processamento das figurinhas, sem conversor pesado:
+/// foto vira PNG 512 recortado na forma escolhida, sem borda branca;
+/// gif e WebP animado viram WebP animado 512 (quadros decodificados
+/// pelo Flutter, cada quadro comprimido pelo Android e montados num
+/// WebP animado aqui mesmo), dentro dos 500KB e 10s do WhatsApp;
+/// audio .opus pronto entra como esta. Video da galeria nao entra.
 class StickerMaker {
+  /// Duracao do gif/WebP animado lendo o proprio arquivo.
   static Future<double?> durationOf(String path) async {
     try {
-      final session = await FFprobeKit.getMediaInformation(path);
-      final info = await session.getMediaInformation();
-      final d = double.tryParse(info?.getDuration() ?? '');
-      return d;
+      final bytes = await File(path).readAsBytes();
+      final p = path.toLowerCase();
+      int? ms;
+      if (p.endsWith('.gif')) ms = _gifDurationMs(bytes);
+      if (p.endsWith('.webp')) ms = _webpDurationMs(bytes);
+      return ms == null ? null : ms / 1000.0;
     } catch (_) {
       return null;
     }
   }
 
-  static Future<String?> thumbnail(String source, String outPath) async {
-    final session = await FFmpegKit.executeWithArguments(
-        ['-y', '-i', source, '-frames:v', '1', '-q:v', '4', outPath]);
-    final rc = await session.getReturnCode();
-    return ReturnCode.isSuccess(rc) ? outPath : null;
+  static int? _gifDurationMs(Uint8List d) {
+    if (d.length < 13 || d[0] != 0x47 || d[1] != 0x49 || d[2] != 0x46) {
+      return null;
+    }
+    var i = 13;
+    final packed = d[10];
+    if ((packed & 0x80) != 0) i += 3 * (1 << ((packed & 7) + 1));
+    var total = 0;
+    int subBlocks(int j) {
+      while (j < d.length) {
+        final n = d[j];
+        j++;
+        if (n == 0) break;
+        j += n;
+      }
+      return j;
+    }
+
+    while (i < d.length) {
+      final b = d[i];
+      i++;
+      if (b == 0x3B) break;
+      if (b == 0x21) {
+        if (i >= d.length) break;
+        final label = d[i];
+        i++;
+        if (label == 0xF9 && i < d.length && d[i] >= 3 && i + 4 <= d.length) {
+          final delay = (d[i + 2] | (d[i + 3] << 8)) * 10;
+          total += delay > 0 ? delay : 100;
+        }
+        i = subBlocks(i);
+      } else if (b == 0x2C) {
+        if (i + 9 > d.length) break;
+        final p = d[i + 8];
+        i += 9;
+        if ((p & 0x80) != 0) i += 3 * (1 << ((p & 7) + 1));
+        i++; // tamanho minimo do LZW
+        i = subBlocks(i);
+      } else {
+        break;
+      }
+    }
+    return total > 0 ? total : null;
   }
 
-  /// Mascara branca da forma, pra recortar gif/video no ffmpeg.
-  static Future<String> _maskPng(String shape, String dir) async {
-    final recorder = ui.PictureRecorder();
-    final canvas = Canvas(recorder);
-    canvas.drawPath(shapePath(shape, const Size(512, 512)),
-        Paint()..color = Colors.white);
-    final img = await recorder.endRecording().toImage(512, 512);
-    final data = await img.toByteData(format: ui.ImageByteFormat.png);
-    final file = File('$dir/mask-$shape.png');
-    await file.writeAsBytes(data!.buffer.asUint8List());
-    return file.path;
+  static int? _webpDurationMs(Uint8List d) {
+    var total = 0;
+    var found = false;
+    var i = 12;
+    while (i + 8 <= d.length) {
+      final tag = String.fromCharCodes(d.sublist(i, i + 4));
+      final size = d[i + 4] | (d[i + 5] << 8) | (d[i + 6] << 16) | (d[i + 7] << 24);
+      if (tag == 'ANMF' && i + 8 + 16 <= d.length) {
+        final o = i + 8;
+        total += d[o + 12] | (d[o + 13] << 8) | (d[o + 14] << 16);
+        found = true;
+      }
+      i += 8 + size + (size % 2);
+    }
+    return found ? total : null;
   }
 
-  static Future<void> makeStatic(Draft d, String outPng) async {
-    final raw = await File(d.source).readAsBytes();
-    final codec = await ui.instantiateImageCodec(Uint8List.fromList(raw));
-    final img = (await codec.getNextFrame()).image;
+  /// Tamanho do canvas de um WebP (VP8X, VP8 ou VP8L), se der pra ler.
+  static List<int>? _webpCanvas(Uint8List d) {
+    var i = 12;
+    while (i + 8 <= d.length) {
+      final tag = String.fromCharCodes(d.sublist(i, i + 4));
+      final size = d[i + 4] | (d[i + 5] << 8) | (d[i + 6] << 16) | (d[i + 7] << 24);
+      final o = i + 8;
+      if (tag == 'VP8X' && o + 10 <= d.length) {
+        return [
+          1 + (d[o + 4] | (d[o + 5] << 8) | (d[o + 6] << 16)),
+          1 + (d[o + 7] | (d[o + 8] << 8) | (d[o + 9] << 16)),
+        ];
+      }
+      if (tag == 'VP8 ' && o + 10 <= d.length) {
+        return [
+          (d[o + 6] | (d[o + 7] << 8)) & 0x3FFF,
+          (d[o + 8] | (d[o + 9] << 8)) & 0x3FFF,
+        ];
+      }
+      if (tag == 'VP8L' && o + 5 <= d.length) {
+        final bits = d[o + 1] | (d[o + 2] << 8) | (d[o + 3] << 16) | (d[o + 4] << 24);
+        return [1 + (bits & 0x3FFF), 1 + ((bits >> 14) & 0x3FFF)];
+      }
+      i += 8 + size + (size % 2);
+    }
+    return null;
+  }
+
+  /// Um quadro recortado na forma/zoom/posicao do editor, PNG 512,
+  /// sem borda branca (fora da forma fica transparente).
+  static Future<Uint8List> _renderPng(Draft d, ui.Image img) async {
     const size = 512.0;
     final recorder = ui.PictureRecorder();
     final canvas = Canvas(recorder);
     canvas.clipPath(shapePath(d.shape, const Size(size, size)));
     double w, h;
     if (d.shape == 'inteira') {
-      final s = math.min(size / img.width, size / img.height) * d.zoom;
-      w = img.width * s;
-      h = img.height * s;
+      final sc = math.min(size / img.width, size / img.height) * d.zoom;
+      w = img.width * sc;
+      h = img.height * sc;
     } else {
-      final s = math.max(size / img.width, size / img.height) * d.zoom;
-      w = img.width * s;
-      h = img.height * s;
+      final sc = math.max(size / img.width, size / img.height) * d.zoom;
+      w = img.width * sc;
+      h = img.height * sc;
     }
     final left = (size - w) / 2 + d.offX * (w - size).abs() / 2;
     final top = (size - h) / 2 + d.offY * (h - size).abs() / 2;
@@ -643,67 +721,213 @@ class StickerMaker {
         Paint()..filterQuality = FilterQuality.high);
     final out = await recorder.endRecording().toImage(512, 512);
     final data = await out.toByteData(format: ui.ImageByteFormat.png);
-    await File(outPng).writeAsBytes(data!.buffer.asUint8List());
+    out.dispose();
+    return data!.buffer.asUint8List();
+  }
+
+  static Future<void> makeStatic(Draft d, String outPng) async {
+    final raw = await File(d.source).readAsBytes();
+    final codec = await ui.instantiateImageCodec(Uint8List.fromList(raw));
+    final img = (await codec.getNextFrame()).image;
+    final png = await _renderPng(d, img);
+    img.dispose();
+    codec.dispose();
+    await File(outPng).writeAsBytes(png);
+  }
+
+  static void _u24(BytesBuilder b, int v) {
+    b.add([v & 0xFF, (v >> 8) & 0xFF, (v >> 16) & 0xFF]);
+  }
+
+  static void _chunk(BytesBuilder b, String tag, List<int> data) {
+    b.add(tag.codeUnits);
+    b.add([
+      data.length & 0xFF,
+      (data.length >> 8) & 0xFF,
+      (data.length >> 16) & 0xFF,
+      (data.length >> 24) & 0xFF,
+    ]);
+    b.add(data);
+    if (data.length % 2 == 1) b.addByte(0);
+  }
+
+  /// Do WebP de um quadro, so os pedacos que vao dentro do ANMF
+  /// (ALPH se tiver transparencia, VP8/VP8L). Devolve tambem se
+  /// tinha alfa.
+  static (Uint8List, bool) _frameBitstream(Uint8List d) {
+    final out = BytesBuilder();
+    var alpha = false;
+    var i = 12;
+    while (i + 8 <= d.length) {
+      final tag = String.fromCharCodes(d.sublist(i, i + 4));
+      final size = d[i + 4] | (d[i + 5] << 8) | (d[i + 6] << 16) | (d[i + 7] << 24);
+      if ((tag == 'ALPH' || tag == 'VP8 ' || tag == 'VP8L') &&
+          i + 8 + size <= d.length) {
+        _chunk(out, tag, d.sublist(i + 8, i + 8 + size));
+        if (tag == 'ALPH') alpha = true;
+      }
+      i += 8 + size + (size % 2);
+    }
+    return (out.toBytes(), alpha);
+  }
+
+  /// Monta o WebP animado 512x512 a partir dos quadros ja em WebP.
+  static Uint8List _muxAnimated(List<Uint8List> frames, List<int> durationsMs) {
+    final body = BytesBuilder();
+    body.add('WEBP'.codeUnits);
+    var hasAlpha = false;
+    final bitstreams = <Uint8List>[];
+    for (final f in frames) {
+      final (bs, alpha) = _frameBitstream(f);
+      bitstreams.add(bs);
+      hasAlpha = hasAlpha || alpha;
+    }
+    final vp8x = BytesBuilder();
+    vp8x.add([hasAlpha ? 0x12 : 0x02, 0, 0, 0]);
+    _u24(vp8x, 511);
+    _u24(vp8x, 511);
+    _chunk(body, 'VP8X', vp8x.toBytes());
+    // Fundo transparente, repete pra sempre.
+    _chunk(body, 'ANIM', const [0, 0, 0, 0, 0, 0]);
+    for (var i = 0; i < bitstreams.length; i++) {
+      final anmf = BytesBuilder();
+      _u24(anmf, 0);
+      _u24(anmf, 0);
+      _u24(anmf, 511);
+      _u24(anmf, 511);
+      _u24(anmf, durationsMs[i].clamp(20, 10000));
+      anmf.addByte(3); // descarta pro fundo e nao mistura: quadro inteiro
+      anmf.add(bitstreams[i]);
+      _chunk(body, 'ANMF', anmf.toBytes());
+    }
+    final bodyBytes = body.toBytes();
+    final riff = BytesBuilder();
+    riff.add('RIFF'.codeUnits);
+    riff.add([
+      bodyBytes.length & 0xFF,
+      (bodyBytes.length >> 8) & 0xFF,
+      (bodyBytes.length >> 16) & 0xFF,
+      (bodyBytes.length >> 24) & 0xFF,
+    ]);
+    riff.add(bodyBytes);
+    return riff.toBytes();
   }
 
   static Future<void> makeAnimated(Draft d, String outWebp, String workDir) async {
-    final mask = await _maskPng(d.shape, workDir);
+    if (_isVideoSource(d.source)) {
+      throw Exception(videoWarning);
+    }
+    final raw = await File(d.source).readAsBytes();
     final seconds = d.seconds.clamp(0.5, 10.0);
+    // Figurinha animada compartilhada ja pronta (512, sem edicao e
+    // cabendo no limite): entra como veio, sem recomprimir.
+    if (d.source.toLowerCase().endsWith('.webp') &&
+        d.shape == 'quadrado' &&
+        d.zoom == 1 &&
+        d.offX == 0 &&
+        d.offY == 0 &&
+        d.start == 0 &&
+        raw.length <= 500 * 1024) {
+      final canvas = _webpCanvas(raw);
+      final totalMs = _webpDurationMs(raw);
+      if (canvas != null &&
+          canvas[0] == 512 &&
+          canvas[1] == 512 &&
+          (totalMs == null || totalMs <= seconds * 1000 + 500)) {
+        await File(outWebp).writeAsBytes(raw);
+        return;
+      }
+    }
+    final codec = await ui.instantiateImageCodec(Uint8List.fromList(raw));
+    final frameCount = codec.frameCount;
+    // Quadros do trecho escolhido, no maximo ~12 por segundo.
+    final pngs = <Uint8List>[];
+    final startsMs = <int>[];
+    var tMs = 0;
+    var nextKeepMs = (d.start * 1000).round();
+    final endMs = ((d.start + seconds) * 1000).round();
+    for (var i = 0; i < frameCount; i++) {
+      final frame = await codec.getNextFrame();
+      var durMs = frame.duration.inMilliseconds;
+      if (durMs <= 0) durMs = 100;
+      final frameStart = tMs;
+      tMs += durMs;
+      if (frameStart >= endMs) {
+        frame.image.dispose();
+        break;
+      }
+      if (frameStart + durMs <= d.start * 1000 || frameStart < nextKeepMs) {
+        frame.image.dispose();
+        continue;
+      }
+      pngs.add(await _renderPng(d, frame.image));
+      startsMs.add(frameStart);
+      frame.image.dispose();
+      nextKeepMs = frameStart + 83; // ~12 fps
+      if (pngs.length >= 120) break;
+    }
+    codec.dispose();
+    if (pngs.isEmpty) {
+      throw Exception('Nao achei quadros nesse gif/figurinha animada.');
+    }
+    if (pngs.length == 1) {
+      // Um quadro so: repete pra continuar animada.
+      pngs.add(pngs.first);
+      startsMs.add(startsMs.first + 500);
+    }
     // Tenta qualidade/quadros ate caber nos 500KB do WhatsApp.
     const attempts = [
-      [12, 60],
-      [10, 45],
-      [8, 35],
-      [6, 25],
-      [5, 18],
+      [1, 60],
+      [1, 40],
+      [2, 40],
+      [2, 25],
+      [3, 20],
+      [4, 15],
     ];
-    final zoom = (512 * d.zoom).round();
-    final fx = (0.5 + d.offX / 2).clamp(0.0, 1.0);
-    final fy = (0.5 + d.offY / 2).clamp(0.0, 1.0);
     for (final attempt in attempts) {
-      final fps = attempt[0];
+      final step = attempt[0];
       final quality = attempt[1];
-      final contain = d.shape == 'inteira';
-      final scaleCrop = contain
-          ? 'scale=$zoom:$zoom:force_original_aspect_ratio=decrease,pad=512:512:(ow-iw)/2:(oh-ih)/2:color=black@0'
-          : 'scale=$zoom:$zoom:force_original_aspect_ratio=increase,crop=512:512:(iw-512)*$fx:(ih-512)*$fy';
-      final filter =
-          '[0:v]trim=start=${d.start}:duration=$seconds,setpts=PTS-STARTPTS,fps=$fps,$scaleCrop,format=rgba[vid];'
-          '[1:v]format=rgba,alphaextract[mask];[vid][mask]alphamerge[out]';
-      final session = await FFmpegKit.executeWithArguments([
-        '-y', '-i', d.source, '-loop', '1', '-i', mask,
-        '-filter_complex', filter, '-map', '[out]',
-        '-c:v', 'libwebp_anim', '-lossless', '0', '-q:v', '$quality',
-        '-loop', '0', '-an', '-t', '$seconds', outWebp,
-      ]);
-      final rc = await session.getReturnCode();
-      if (!ReturnCode.isSuccess(rc)) continue;
-      final len = await File(outWebp).length();
-      if (len <= 500 * 1024) return;
+      final idx = <int>[
+        for (var i = 0; i < pngs.length; i += step) i,
+      ];
+      final frames = <Uint8List>[];
+      var ok = true;
+      for (final i in idx) {
+        final webp = await _channel.invokeMethod<Uint8List>('encodeWebp', {
+          'png': pngs[i],
+          'quality': quality,
+        });
+        if (webp == null || webp.isEmpty) {
+          ok = false;
+          break;
+        }
+        frames.add(webp);
+      }
+      if (!ok) continue;
+      final durations = <int>[];
+      for (var j = 0; j < idx.length; j++) {
+        final from = startsMs[idx[j]];
+        final to = j + 1 < idx.length ? startsMs[idx[j + 1]] : endMs;
+        durations.add(math.max(20, to - from));
+      }
+      final muxed = _muxAnimated(frames, durations);
+      if (muxed.length <= 500 * 1024) {
+        await File(outWebp).writeAsBytes(muxed);
+        return;
+      }
     }
-    throw Exception('O gif/video ficou pesado demais pro WhatsApp.');
+    throw Exception(
+        'Esse gif ficou pesado demais pro WhatsApp. Tenta um trecho menor no editor.');
   }
 
-  /// Audio da figurinha: .opus mono ate 10s, como o WhatsApp pede.
+  /// Audio da figurinha sem conversor: .opus/.ogg pronto entra como
+  /// esta (formato dos audios do WhatsApp). Outro formato nao entra.
   static Future<bool> makeSound(Draft d, String outOpus) async {
-    String? input;
-    var start = 0.0;
-    if (d.audioPath != null) {
-      input = d.audioPath;
-    } else if (d.useVideoAudio && d.animated) {
-      input = d.source;
-      start = d.start;
-    }
-    if (input == null) return false;
-    final session = await FFmpegKit.executeWithArguments([
-      '-y', '-ss', '$start', '-i', input, '-t', '10',
-      '-ac', '1', '-ar', '48000', '-af', 'loudnorm',
-      '-c:a', 'libopus', '-b:a', '32k', '-map_metadata', '-1', outOpus,
-    ]);
-    final rc = await session.getReturnCode();
-    if (!ReturnCode.isSuccess(rc)) return false;
-    final f = File(outOpus);
-    if (!await f.exists() || await f.length() == 0) return false;
+    final input = d.audioPath;
+    if (input == null || !_isOpusAudio(input)) return false;
+    final src = File(input);
+    if (!await src.exists() || await src.length() == 0) return false;
+    await src.copy(outOpus);
     return true;
   }
 }
@@ -1300,7 +1524,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                     applicationVersion: WispConfig.version,
                     children: const [
                       Text(
-                          'Feito por Benny.\n\nAs figurinhas sao as que voce coloca: foto, gif e video do seu celular, com editor de recorte e formas, sem borda branca. Tambem da pra segurar nas figurinhas no WhatsApp, compartilhar e escolher o WispSticker: ele abre direto na criacao do pacote, ate 15 por pacote.\n\nFigurinha com audio: da sim. No editor de cada figurinha voce escolhe um audio (ou usa o som do video) e ele toca quando a pessoa aperta a figurinha no WhatsApp. Precisa do WhatsApp atualizado; em versao antiga o pacote entra sem som.')
+                          'Feito por Benny.\n\nAs figurinhas sao as que voce coloca: foto e gif do seu celular, com editor de recorte e formas, sem borda branca. Tambem da pra segurar nas figurinhas no WhatsApp, compartilhar e escolher o WispSticker: ele abre direto na criacao do pacote, ate 15 por pacote, e figurinha animada compartilhada continua animada. Video da galeria nao vira figurinha dentro do app, pra ele ficar leve.\n\nFigurinha com audio: da sim. No editor de cada figurinha voce escolhe um audio .opus (o formato dos audios do WhatsApp) e ele toca quando a pessoa aperta a figurinha. Precisa do WhatsApp atualizado; em versao antiga o pacote entra sem som.')
                     ]);
               } else if (v == 'sair') {
                 final p = await SharedPreferences.getInstance();
@@ -1479,8 +1703,8 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
           const SizedBox(height: 8),
           Text(
             isOwner
-                ? 'Voce coloca as figurinhas: foto, gif ou video, no painel do dono, no botao Criar figurinhas ou compartilhando do WhatsApp pro WispSticker.'
-                : 'Cria seu primeiro pacote com foto, gif ou video do seu celular, ou compartilha figurinhas do WhatsApp pro WispSticker.',
+                ? 'Voce coloca as figurinhas: foto ou gif, no painel do dono, no botao Criar figurinhas ou compartilhando do WhatsApp pro WispSticker.'
+                : 'Cria seu primeiro pacote com foto ou gif do seu celular, ou compartilha figurinhas do WhatsApp pro WispSticker.',
             textAlign: TextAlign.center,
             style: const TextStyle(color: Colors.white60),
           ),
@@ -1947,7 +2171,7 @@ class _PackPageState extends State<PackPage> {
 }
 
 /// Editor de uma figurinha: forma do recorte, zoom, posicao,
-/// trecho do gif/video e audio opcional. Sem borda branca.
+/// trecho do gif/animada e audio .opus opcional. Sem borda branca.
 class StickerEditor extends StatefulWidget {
   final Draft draft;
   const StickerEditor({super.key, required this.draft});
@@ -1976,10 +2200,13 @@ class _StickerEditorState extends State<StickerEditor> {
     try {
       final path = await _channel.invokeMethod<String>('pickAudio');
       if (path != null && path.isNotEmpty && mounted) {
-        setState(() {
-          d.audioPath = path;
-          d.useVideoAudio = false;
-        });
+        if (!_isOpusAudio(path)) {
+          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+              content: Text(
+                  'Esse audio nao e .opus. Pra figurinha com som, escolhe um audio .opus (o formato dos audios do WhatsApp).')));
+          return;
+        }
+        setState(() => d.audioPath = path);
       }
     } catch (_) {
       if (mounted) {
@@ -1992,22 +2219,10 @@ class _StickerEditorState extends State<StickerEditor> {
   }
 
   Widget _preview() {
-    final isVideo = _isVideoSource(d.source);
-    Widget media;
-    if (isVideo) {
-      media = d.thumb != null
-          ? Image.file(File(d.thumb!), fit: BoxFit.cover)
-          : Container(
-              color: card,
-              child: const Center(
-                  child: Icon(Icons.play_circle_outline,
-                      color: blue, size: 64)));
-    } else {
-      media = Image.file(File(d.source),
-          fit: d.shape == 'inteira' ? BoxFit.contain : BoxFit.cover,
-          errorBuilder: (_, __, ___) =>
-              const Icon(Icons.broken_image_outlined, color: Colors.white38));
-    }
+    final Widget media = Image.file(File(d.source),
+        fit: d.shape == 'inteira' ? BoxFit.contain : BoxFit.cover,
+        errorBuilder: (_, __, ___) =>
+            const Icon(Icons.broken_image_outlined, color: Colors.white38));
     return AspectRatio(
       aspectRatio: 1,
       child: GestureDetector(
@@ -2122,28 +2337,17 @@ class _StickerEditorState extends State<StickerEditor> {
             style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
         const SizedBox(height: 6),
         const Text(
-            'O som toca quando a pessoa aperta a figurinha no WhatsApp. Vale ate 10 segundos; se o audio for maior, entra so o comeco.',
+            'O som toca quando a pessoa aperta a figurinha no WhatsApp. Escolhe um audio .opus curto, de preferencia ate 10 segundos (o formato dos audios do WhatsApp).',
             style: TextStyle(color: Colors.white60, fontSize: 13)),
         const SizedBox(height: 10),
-        if (_isVideoSource(d.source))
-          SwitchListTile(
-            contentPadding: EdgeInsets.zero,
-            title: const Text('Usar o som do video'),
-            value: d.useVideoAudio,
-            activeColor: purple,
-            onChanged: (v) => setState(() {
-              d.useVideoAudio = v;
-              if (v) d.audioPath = null;
-            }),
-          ),
         Row(children: [
           Expanded(
             child: OutlinedButton.icon(
               onPressed: pickingAudio ? null : _pickAudio,
               icon: const Icon(Icons.library_music_outlined),
               label: Text(d.audioPath != null
-                  ? 'Trocar audio'
-                  : 'Escolher audio do celular'),
+                  ? 'Trocar audio .opus'
+                  : 'Escolher audio .opus do celular'),
             ),
           ),
           if (d.audioPath != null)
@@ -2182,7 +2386,7 @@ class _ShapeClipper extends CustomClipper<Path> {
 }
 
 /// Montar pacote: vale pro criar (privado) e pro painel do dono.
-/// Foto, gif e video; pacote ou so parado ou so animado, como o
+/// Foto e gif (video da galeria nao entra); pacote ou so parado ou so animado, como o
 /// WhatsApp exige. Cada figurinha abre no editor.
 class PackBuilder extends StatefulWidget {
   final bool owner;
@@ -2213,8 +2417,15 @@ class _PackBuilderState extends State<PackBuilder> {
   void initState() {
     super.initState();
     if (widget.sharedPaths.isNotEmpty) {
-      drafts = widget.sharedPaths.take(15).map((e) => Draft(e)).toList();
-      if (widget.sharedTotal > 15) {
+      final videos = widget.sharedPaths.where(_isVideoSource).length;
+      drafts = widget.sharedPaths
+          .where((e) => !_isVideoSource(e))
+          .take(15)
+          .map((e) => Draft(e))
+          .toList();
+      if (videos > 0) {
+        msg = videoWarning;
+      } else if (widget.sharedTotal > 15) {
         msg =
             'Veio ${widget.sharedTotal} midias no compartilhamento. Usei as 15 primeiras, que e o maximo por pacote.';
       } else if (drafts.length < 3) {
@@ -2225,21 +2436,12 @@ class _PackBuilderState extends State<PackBuilder> {
     }
   }
 
-  /// Descobre WebP animado e gera previa dos videos.
+  /// Descobre figurinha animada compartilhada em WebP.
   Future<void> _prepare(List<Draft> news) async {
     for (final d in news) {
       if (!d.animated && await _isAnimatedWebp(d.source)) {
         d.animated = true;
         if (mounted) setState(() {});
-      }
-    }
-    final base = await _filesDir();
-    for (final d in news) {
-      if (_isVideoSource(d.source)) {
-        final out =
-            '$base/thumb-${DateTime.now().millisecondsSinceEpoch}-${drafts.indexOf(d)}.jpg';
-        final thumb = await StickerMaker.thumbnail(d.source, out);
-        if (thumb != null && mounted) setState(() => d.thumb = thumb);
       }
     }
   }
@@ -2250,12 +2452,17 @@ class _PackBuilderState extends State<PackBuilder> {
       setState(() => msg = 'O maximo e 15 figurinhas por pacote.');
       return;
     }
-    final picked = await ImagePicker().pickMultipleMedia();
+    // So foto e gif: video da galeria nao vira figurinha no app leve.
+    final picked = await ImagePicker().pickMultiImage();
     if (picked.isEmpty) return;
-    final news = picked.take(room).map((e) => Draft(e.path)).toList();
+    final videos = picked.where((e) => _isVideoSource(e.path)).length;
+    final usable = picked.where((e) => !_isVideoSource(e.path)).toList();
+    final news = usable.take(room).map((e) => Draft(e.path)).toList();
     setState(() {
       drafts = [...drafts, ...news];
-      if (picked.length > room) {
+      if (videos > 0) {
+        msg = videoWarning;
+      } else if (usable.length > room) {
         msg =
             'O maximo e 15 figurinhas por pacote. Usei as $room primeiras que faltavam.';
       }
@@ -2279,9 +2486,15 @@ class _PackBuilderState extends State<PackBuilder> {
       setState(() => msg = 'O maximo e 15 figurinhas por pacote.');
       return;
     }
+    if (drafts.any(
+        (d) => d.audioPath != null && !_isOpusAudio(d.audioPath!))) {
+      setState(() => msg =
+          'Tem figurinha com audio que nao e .opus. Troca por um audio .opus no editor dela, ou tira o audio.');
+      return;
+    }
     if (mixed) {
       setState(() => msg =
-          'O WhatsApp nao mistura figurinha parada com animada no mesmo pacote. Faz um pacote so de fotos e outro so de gif/video.');
+          'O WhatsApp nao mistura figurinha parada com animada no mesmo pacote. Faz um pacote so de fotos e outro so de gifs/animadas.');
       return;
     }
     setState(() {
@@ -2329,22 +2542,10 @@ class _PackBuilderState extends State<PackBuilder> {
 
   Widget _draftTile(int i) {
     final d = drafts[i];
-    final isVideo = _isVideoSource(d.source);
-    Widget media;
-    if (isVideo) {
-      media = d.thumb != null
-          ? Image.file(File(d.thumb!), fit: BoxFit.cover)
-          : Container(
-              color: card,
-              child: const Center(
-                  child:
-                      Icon(Icons.play_circle_outline, color: blue, size: 36)));
-    } else {
-      media = Image.file(File(d.source),
-          fit: BoxFit.cover,
-          errorBuilder: (_, __, ___) =>
-              const Icon(Icons.broken_image_outlined, color: Colors.white38));
-    }
+    final Widget media = Image.file(File(d.source),
+        fit: BoxFit.cover,
+        errorBuilder: (_, __, ___) =>
+            const Icon(Icons.broken_image_outlined, color: Colors.white38));
     return InkWell(
       onTap: () async {
         await Navigator.push(context,
@@ -2376,7 +2577,7 @@ class _PackBuilderState extends State<PackBuilder> {
                 const Icon(Icons.gif_box_outlined,
                     size: 14, color: Colors.white),
               ],
-              if (d.audioPath != null || d.useVideoAudio) ...[
+              if (d.audioPath != null) ...[
                 const SizedBox(width: 3),
                 const Icon(Icons.volume_up, size: 14, color: Colors.white),
               ],
@@ -2517,7 +2718,7 @@ class _PackBuilderState extends State<PackBuilder> {
           ),
         ],
         const SizedBox(height: 16),
-        gradButton('Escolher foto, gif ou video (${drafts.length})', _pick,
+        gradButton('Escolher foto ou gif (${drafts.length})', _pick,
             icon: Icons.photo_library_outlined),
         const SizedBox(height: 6),
         const Text(
@@ -2790,7 +2991,7 @@ class _OwnerPanelState extends State<OwnerPanel> {
                 children: [
                   sectionTitle('Suas figurinhas, do seu jeito',
                       sub:
-                          'Foto, gif e video do seu celular, com editor de forma, zoom, trecho e audio. Cria pacote normal ou Premium, sem borda branca.',
+                          'Foto e gif do seu celular, com editor de forma, zoom, trecho e audio .opus. Cria pacote normal ou Premium, sem borda branca.',
                       icon: Icons.auto_awesome),
                   const SizedBox(height: 16),
                   gradButton('Adicionar pacote com minhas figurinhas',
