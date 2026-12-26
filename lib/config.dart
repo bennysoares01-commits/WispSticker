@@ -1,7 +1,6 @@
 class WispConfig {
-  static const String version = '0.2.4';
+  static const String version = '0.3.0';
   static const String appName = 'WispSticker';
-  static const String defaultServer = 'http://127.0.0.1:8791';
   static const String ownerEmail = 'benilsonmartins662@gmail.com';
   static const String ownerCredit = 'Feito por Benny';
   static const String channelUrl =

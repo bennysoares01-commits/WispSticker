@@ -1,7 +1,9 @@
 import 'dart:ui';
 
-/// Pacote de figurinhas. A arte e original, desenhada pelo app
-/// (gradiente, simbolo e frase) - nada de imagem de terceiros.
+/// Pacote de figurinhas. Pacotes com imagens reais (painel do dono
+/// ou criados pela pessoa) usam as imagens. Os pacotes do catalogo
+/// usam personagem original desenhado pelo app, sem frase escrita;
+/// as frases abaixo sao so palavras de busca, nao aparecem na arte.
 class StickerPack {
   final String id;
   final String name;
@@ -11,10 +13,9 @@ class StickerPack {
   final List<String> phrases;
   final String author;
   final bool builtin;
-  final List<String> imageFiles; // pacotes de foto (criados pela pessoa)
-  int likes;
-  int downloads;
-  bool liked;
+  final List<String> imageFiles; // imagens reais (arquivo local ou data URI)
+  final bool whiteOutline; // contorno branco de figurinha nas imagens
+  final bool imagesProcessed; // imagens ja quadradas 512 com contorno
   StickerPack({
     required this.id,
     required this.name,
@@ -25,9 +26,8 @@ class StickerPack {
     this.author = 'Benny',
     this.builtin = true,
     this.imageFiles = const [],
-    this.likes = 0,
-    this.downloads = 0,
-    this.liked = false,
+    this.whiteOutline = true,
+    this.imagesProcessed = false,
   });
   int get count => imageFiles.isNotEmpty ? imageFiles.length : phrases.length;
 }
