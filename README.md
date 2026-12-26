@@ -1,6 +1,6 @@
 # WispSticker
 
-Versao 0.6.0 - pacotes de figurinhas pra galera, by Benny.
+Versao 0.6.2 - pacotes de figurinhas pra galera, by Benny.
 
 App 100% no aparelho, sem servidor e sem curtidas. O app comeca
 sem pacotes de exemplo: as figurinhas sao as que o dono coloca no
@@ -38,6 +38,16 @@ servidor e sem bot: tudo acontece neste aparelho. Pacote precisa
 de pelo menos 3 figurinhas; se compartilhar 1 ou 2, da pra
 completar escolhendo mais na tela de criacao.
 
+Contador e descricao no WhatsApp (v0.6.1): o painel do dono
+mostra o total de figurinhas e de pacotes no app (e os do
+catalogo dele), atualizando conforme ele coloca figurinhas.
+Isso aparece so no painel do dono, pra ninguem mais; a tela
+inicial e a parte de guardar/criar figurinhas nao mostram
+contador nenhum. So o dono edita a descricao que aparece na
+figurinha no WhatsApp (nome do pacote e autor/editora), ao
+criar o pacote no painel ou tocando no selo de um pacote dele;
+pessoa comum nao edita descricao de pacote alheio.
+
 Login com e-mail e senha guardados no aparelho (senha so em hash
 com sal), painel do dono so pro e-mail dele, botao flutuante pro
 canal do criador e espaco de anuncio pronto embaixo.
@@ -70,7 +80,7 @@ mantem conta e pacotes deste aparelho. Pacotes criados em versoes
 anteriores continuam abrindo; se algum tinha contorno branco
 antigo, ele ja esta gravado na imagem daquele pacote.
 
-## Honestidade da v0.6.0
+## Honestidade da v0.6.2
 
 - Gif/video e audio sao convertidos no aparelho com FFmpeg
   embutido; o app fica maior por causa disso.

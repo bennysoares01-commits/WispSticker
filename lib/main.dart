@@ -282,6 +282,8 @@ class StickerPack {
   final bool animated;
   final bool premium;
   final double price; // 0 = preco geral das figurinhas premium
+  final String whatsappName; // descricao/nome no WhatsApp (so o dono edita)
+  final String whatsappPublisher; // autor/editora no WhatsApp (so o dono)
   StickerPack({
     required this.id,
     required this.name,
@@ -292,7 +294,13 @@ class StickerPack {
     required this.animated,
     this.premium = false,
     this.price = 0,
+    this.whatsappName = '',
+    this.whatsappPublisher = '',
   });
+  String get waName =>
+      whatsappName.trim().isEmpty ? 'WispSticker - $name' : whatsappName.trim();
+  String get waPublisher =>
+      whatsappPublisher.trim().isEmpty ? author : whatsappPublisher.trim();
   int get count => files.length;
   bool get hasSound => sounds.any((s) => s.isNotEmpty);
 }
@@ -741,6 +749,8 @@ class LocalPacks {
       animated: m['animated'] == true,
       premium: m['premium'] == true,
       price: (m['price'] as num?)?.toDouble() ?? 0,
+      whatsappName: (m['whatsappName'] ?? '').toString(),
+      whatsappPublisher: (m['whatsappPublisher'] ?? '').toString(),
     );
   }
 
@@ -758,6 +768,8 @@ class LocalPacks {
     required List<Draft> drafts,
     bool premium = false,
     double price = 0,
+    String whatsappName = '',
+    String whatsappPublisher = '',
     void Function(int done, int total)? onProgress,
   }) async {
     final animated = drafts.first.animated;
@@ -795,6 +807,8 @@ class LocalPacks {
       'animated': animated,
       'premium': premium,
       'price': price,
+      'whatsappName': owner ? whatsappName.trim() : '',
+      'whatsappPublisher': owner ? whatsappPublisher.trim() : '',
       'createdAt': DateTime.now().millisecondsSinceEpoch,
     };
     final list = await _raw(key);
@@ -803,13 +817,17 @@ class LocalPacks {
     return _toPack(record, owner: owner);
   }
 
-  static Future<void> updatePremium(
-      String id, bool premium, double price) async {
+  /// So pacotes do dono: Premium/preco e a descricao que aparece
+  /// no WhatsApp (nome do pacote + autor/editora).
+  static Future<void> updatePremium(String id, bool premium, double price,
+      {String whatsappName = '', String whatsappPublisher = ''}) async {
     final list = await _raw(ownerKey);
     for (final m in list) {
       if (m['id'] == id) {
         m['premium'] = premium;
         m['price'] = price;
+        m['whatsappName'] = whatsappName.trim();
+        m['whatsappPublisher'] = whatsappPublisher.trim();
       }
     }
     await _saveRaw(ownerKey, list);
@@ -873,8 +891,8 @@ Future<void> addPackToWhatsApp(StickerPack pack) async {
       (meta['packs'] as List? ?? []).where((e) => (e as Map)['id'] != pack.id).toList();
   list.add({
     'id': pack.id,
-    'name': 'WispSticker - ${pack.name}',
-    'publisher': pack.author,
+    'name': pack.waName,
+    'publisher': pack.waPublisher,
     'tray': 'tray.png',
     'animated': pack.animated,
     'version': '${DateTime.now().millisecondsSinceEpoch}',
@@ -885,7 +903,7 @@ Future<void> addPackToWhatsApp(StickerPack pack) async {
   await metaFile.writeAsString(jsonEncode(meta));
   await _channel.invokeMethod('addPack', {
     'packId': pack.id,
-    'packName': 'WispSticker - ${pack.name}',
+    'packName': pack.waName,
   });
 }
 
@@ -1253,8 +1271,6 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
 
   @override
   Widget build(BuildContext context) {
-    final all = [...packs, ...mine];
-    final total = all.fold<int>(0, (a, p) => a + p.count);
     return Scaffold(
       appBar: AppBar(
         title: const Text('WispSticker',
@@ -1369,8 +1385,9 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                               fontSize: 17, fontWeight: FontWeight.w900)),
                       const SizedBox(height: 3),
                       Text(
-                          '${all.length} pacotes - $total figurinhas'
-                          '${premium ? ' - Premium sem anuncios' : ''}',
+                          premium
+                              ? 'Premium sem anuncios ativado'
+                              : 'Escolhe um pacote e adiciona no WhatsApp',
                           style: const TextStyle(
                               color: Colors.white60, fontSize: 13)),
                     ]),
@@ -1818,7 +1835,7 @@ class _PackPageState extends State<PackPage> {
           child: Row(children: [
             Expanded(
               child: Text(
-                  '${pack.category} - por ${pack.author} - ${pack.count} figurinhas'
+                  '${pack.category} - por ${pack.waPublisher} - ${pack.count} figurinhas'
                   '${pack.animated ? ' animadas' : ''}'
                   '${pack.hasSound ? ' - com som ao apertar' : ''}',
                   style: const TextStyle(color: Colors.white60)),
@@ -1839,7 +1856,7 @@ class _PackPageState extends State<PackPage> {
                   child: Text(
                       'Previa do pacote Premium. Libera por ${money(price)} pra adicionar no WhatsApp.',
                       style: const TextStyle(
-                          color: Colors.white80, height: 1.3)),
+                          color: Colors.white70, height: 1.3)),
                 ),
               ]),
             ),
@@ -2185,6 +2202,8 @@ class _PackBuilderState extends State<PackBuilder> {
   final name = TextEditingController();
   final category = TextEditingController(text: 'Anime');
   final packPriceField = TextEditingController();
+  final waNameField = TextEditingController();
+  final waPublisherField = TextEditingController(text: 'Benny');
   bool premiumPack = false;
   List<Draft> drafts = [];
   bool busy = false;
@@ -2278,6 +2297,8 @@ class _PackBuilderState extends State<PackBuilder> {
             ? (category.text.trim().isEmpty ? 'Anime' : category.text.trim())
             : 'Meus pacotes',
         drafts: drafts,
+        whatsappName: widget.owner ? waNameField.text : '',
+        whatsappPublisher: widget.owner ? waPublisherField.text : '',
         premium: widget.owner && premiumPack,
         price: widget.owner && premiumPack
             ? (double.tryParse(
@@ -2425,6 +2446,21 @@ class _PackBuilderState extends State<PackBuilder> {
               decoration: fieldDeco(
                   'Categoria (Anime, Meses, Fofas...)',
                   Icons.category_outlined)),
+          const SizedBox(height: 12),
+          TextField(
+              controller: waNameField,
+              decoration: fieldDeco(
+                  'Descricao no WhatsApp (vazio: WispSticker - nome)',
+                  Icons.chat_outlined)),
+          const SizedBox(height: 12),
+          TextField(
+              controller: waPublisherField,
+              decoration: fieldDeco(
+                  'Autor/editora no WhatsApp', Icons.person_outline)),
+          const SizedBox(height: 6),
+          const Text(
+              'So voce, dono, edita a descricao que aparece na figurinha no WhatsApp.',
+              style: TextStyle(color: Colors.white54, fontSize: 13)),
           const SizedBox(height: 16),
           Container(
             decoration: wispCard(radius: 20, premium: premiumPack),
@@ -2527,6 +2563,7 @@ class OwnerPanel extends StatefulWidget {
 
 class _OwnerPanelState extends State<OwnerPanel> {
   List<StickerPack> myOwnerPacks = [];
+  List<StickerPack> myPacks = [];
   List<Map<String, dynamic>> sales = [];
   final premiumEmail = TextEditingController();
   final adsPriceField = TextEditingController();
@@ -2551,12 +2588,14 @@ class _OwnerPanelState extends State<OwnerPanel> {
 
   Future<void> _load() async {
     final list = await LocalPacks.load(LocalPacks.ownerKey, owner: true);
+    final mine = await LocalPacks.load(LocalPacks.mineKey, owner: false);
     final ads = await Premium.price();
     final pack = await Premium.packPrice();
     final log = await SalesLog.load();
     if (mounted) {
       setState(() {
         myOwnerPacks = list;
+        myPacks = mine;
         sales = log;
         adsPriceField.text = ads.toStringAsFixed(2).replaceAll('.', ',');
         packPriceField.text = pack.toStringAsFixed(2).replaceAll('.', ',');
@@ -2621,13 +2660,31 @@ class _OwnerPanelState extends State<OwnerPanel> {
             ? pack.price.toStringAsFixed(2).replaceAll('.', ',')
             : '');
     var premium = pack.premium;
+    final waNameField = TextEditingController(text: pack.waName);
+    final waPublisherField = TextEditingController(text: pack.waPublisher);
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setLocal) => AlertDialog(
           backgroundColor: card2,
           title: Text(pack.name),
-          content: Column(mainAxisSize: MainAxisSize.min, children: [
+          content: SingleChildScrollView(
+              child: Column(mainAxisSize: MainAxisSize.min, children: [
+            TextField(
+              controller: waNameField,
+              decoration: fieldDeco(
+                  'Descricao no WhatsApp', Icons.chat_outlined),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: waPublisherField,
+              decoration: fieldDeco(
+                  'Autor/editora no WhatsApp', Icons.person_outline),
+            ),
+            const SizedBox(height: 6),
+            const Text(
+                'E isso que aparece na figurinha no WhatsApp. So voce edita.',
+                style: TextStyle(color: Colors.white54, fontSize: 13)),
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
               title: const Text('Pacote Premium'),
@@ -2645,7 +2702,7 @@ class _OwnerPanelState extends State<OwnerPanel> {
                     'Preco deste pacote (R\$) - vazio usa o geral',
                     Icons.payments_outlined),
               ),
-          ]),
+          ])),
           actions: [
             TextButton(
                 onPressed: () => Navigator.pop(ctx, false),
@@ -2659,10 +2716,29 @@ class _OwnerPanelState extends State<OwnerPanel> {
     );
     if (ok == true) {
       await LocalPacks.updatePremium(
-          pack.id, premium, premium ? (_parse(priceField) ?? 0) : 0);
+          pack.id, premium, premium ? (_parse(priceField) ?? 0) : 0,
+          whatsappName: waNameField.text,
+          whatsappPublisher: waPublisherField.text);
       await _load();
     }
   }
+
+  Widget _counterBox(String value, String label) => Container(
+        padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 10),
+        decoration: BoxDecoration(
+          gradient: const LinearGradient(colors: [blue, purple]),
+          borderRadius: BorderRadius.circular(18),
+        ),
+        child: Column(children: [
+          Text(value,
+              style: const TextStyle(
+                  fontSize: 28, fontWeight: FontWeight.w900)),
+          const SizedBox(height: 2),
+          Text(label,
+              textAlign: TextAlign.center,
+              style: const TextStyle(color: Colors.white70, fontSize: 12)),
+        ]),
+      );
 
   String _when(int ms) {
     final d = DateTime.fromMillisecondsSinceEpoch(ms);
@@ -2677,6 +2753,35 @@ class _OwnerPanelState extends State<OwnerPanel> {
       appBar: AppBar(title: const Text('Painel do dono')),
       body: WispBackground(
         child: ListView(padding: const EdgeInsets.all(16), children: [
+          Container(
+            decoration: wispCard(radius: 24),
+            padding: const EdgeInsets.all(18),
+            child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  sectionTitle('Contador do app',
+                      sub: 'So voce ve isso, aqui no painel do dono.',
+                      icon: Icons.bar_chart_outlined),
+                  const SizedBox(height: 14),
+                  Row(children: [
+                    Expanded(
+                        child: _counterBox(
+                            '${myOwnerPacks.fold<int>(0, (a, p) => a + p.count) + myPacks.fold<int>(0, (a, p) => a + p.count)}',
+                            'figurinhas no app')),
+                    const SizedBox(width: 10),
+                    Expanded(
+                        child: _counterBox(
+                            '${myOwnerPacks.length + myPacks.length}',
+                            'pacotes no app')),
+                  ]),
+                  const SizedBox(height: 10),
+                  Text(
+                      'Seus pacotes do catalogo: ${myOwnerPacks.length} pacotes, ${myOwnerPacks.fold<int>(0, (a, p) => a + p.count)} figurinhas (${myOwnerPacks.where((p) => p.premium).length} Premium).',
+                      style: const TextStyle(
+                          color: Colors.white60, fontSize: 13, height: 1.35)),
+                ]),
+          ),
+          const SizedBox(height: 18),
           Container(
             decoration: wispCard(radius: 24),
             padding: const EdgeInsets.all(18),
@@ -2844,13 +2949,13 @@ class _OwnerPanelState extends State<OwnerPanel> {
                       ],
                     ]),
                     subtitle: Text(
-                        '${pack.category} - ${pack.count} figurinhas${pack.animated ? ' animadas' : ''}${pack.hasSound ? ' - com som' : ''}'
+                        '${pack.category} - ${pack.count} figurinhas${pack.animated ? ' animadas' : ''}${pack.hasSound ? ' - com som' : ''}\nNo WhatsApp: ${pack.waName} - ${pack.waPublisher}'
                         '${pack.premium ? ' - ${pack.price > 0 ? money(pack.price) : 'preco geral'}' : ''}'),
                     trailing: Row(mainAxisSize: MainAxisSize.min, children: [
                       IconButton(
                         icon: Icon(Icons.workspace_premium,
                             color: pack.premium ? gold : Colors.white38),
-                        tooltip: 'Normal ou Premium e preco',
+                        tooltip: 'Descricao no WhatsApp, Premium e preco',
                         onPressed: () => _editPackPremium(pack),
                       ),
                       IconButton(
