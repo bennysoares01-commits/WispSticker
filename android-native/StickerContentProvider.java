@@ -3,6 +3,7 @@ package com.benny.wispsticker;
 import android.content.ContentProvider;
 import android.content.ContentValues;
 import android.content.UriMatcher;
+import android.content.res.AssetFileDescriptor;
 import android.database.Cursor;
 import android.database.MatrixCursor;
 import android.net.Uri;
@@ -110,7 +111,7 @@ public class StickerContentProvider extends ContentProvider {
     }
 
     @Override
-    public ParcelFileDescriptor openAssetFile(Uri uri, String mode) throws FileNotFoundException {
+    public AssetFileDescriptor openAssetFile(Uri uri, String mode) throws FileNotFoundException {
         if (matcher.match(uri) != ASSET) throw new FileNotFoundException("uri invalida");
         String packId = uri.getPathSegments().get(1);
         String file = uri.getPathSegments().get(2);
@@ -119,7 +120,9 @@ public class StickerContentProvider extends ContentProvider {
         }
         File f = new File(getContext().getFilesDir(), "stickers/" + packId + "/" + file);
         if (!f.exists()) throw new FileNotFoundException(file);
-        return ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY);
+        ParcelFileDescriptor pfd =
+                ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY);
+        return new AssetFileDescriptor(pfd, 0, f.length());
     }
 
     @Override public Uri insert(Uri uri, ContentValues values) { return null; }

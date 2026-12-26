@@ -1,5 +1,5 @@
 class WispConfig {
-  static const String version = '0.2.1';
+  static const String version = '0.2.2';
   static const String appName = 'WispSticker';
   static const String defaultServer = 'http://127.0.0.1:8791';
   static const String ownerCredit = 'Feito por Benny';
