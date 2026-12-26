@@ -27,6 +27,13 @@ jobs:
           t = m.read_text()
           if 'android.permission.INTERNET' not in t:
               t = t.replace('</manifest>', '    <uses-permission android:name="android.permission.INTERNET"/>\n</manifest>')
+          # Permissao de fotos: figurinha compartilhada do WhatsApp pode
+          # vir como arquivo sem permissao temporaria de leitura; com a
+          # permissao de fotos o app le o arquivo/galeria e o pacote abre.
+          if 'READ_MEDIA_IMAGES' not in t:
+              perms = ('    <uses-permission android:name="android.permission.READ_MEDIA_IMAGES"/>\n'
+                       '    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32"/>\n')
+              t = t.replace('</manifest>', perms + '</manifest>')
           provider = '''        <provider
               android:name=".StickerContentProvider"
               android:authorities="com.benny.wispsticker.stickercontentprovider"

@@ -1,6 +1,6 @@
 # WispSticker
 
-Versao 0.7.2 - pacotes de figurinhas pra galera, by Benny.
+Versao 0.7.3 - pacotes de figurinhas pra galera, by Benny.
 
 App leve (v0.7.1): saiu o conversor pesado que deixava o APK com
 98MB. Video da galeria nao vira figurinha dentro do app (se
@@ -15,6 +15,13 @@ que vale a permissao temporaria do Android), depois pelo
 EXTRA_STREAM e pelo data, descobre o formato real pelos bytes
 (figurinha WebP mesmo com tipo generico) e, se alguma midia nao
 der pra ler, carrega as outras e avisa quantas falharam.
+
+Correcao v0.7.3 (compartilhar do WhatsApp ainda falhava): a
+figurinha compartilhada pode vir como arquivo sem a permissao
+temporaria de leitura do Android. Agora o app copia na hora,
+tenta o arquivo direto e a galeria pelo nome, pede a permissao
+de fotos se precisar e tenta de novo sozinho. O painel do dono
+mostra o diagnostico do ultimo compartilhar.
 
 Novidade v0.7.2: quem criou o proprio pacote pode apagar ele.
 Em Meus pacotes, o card tem o icone de apagar e, dentro do

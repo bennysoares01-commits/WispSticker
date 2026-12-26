@@ -231,7 +231,9 @@ class SharedMediaBatch {
   final List<String> paths;
   final int total;
   final int failed; // quantas nao deu pra ler (as outras carregam)
-  const SharedMediaBatch(this.id, this.paths, this.total, this.failed);
+  final String diag; // diagnostico do compartilhar (painel do dono)
+  const SharedMediaBatch(
+      this.id, this.paths, this.total, this.failed, this.diag);
 }
 
 class SharedInbox {
@@ -239,6 +241,7 @@ class SharedInbox {
       ValueNotifier<SharedMediaBatch?>(null);
   static bool _started = false;
   static int _lastId = 0;
+  static String lastDiag = '';
 
   static void _receive(dynamic raw) {
     if (raw is! Map) return;
@@ -252,7 +255,9 @@ class SharedInbox {
         .toList();
     final total = (raw['total'] as num?)?.toInt() ?? paths.length;
     final failed = (raw['failed'] as num?)?.toInt() ?? 0;
-    pending.value = SharedMediaBatch(id, paths, total, failed);
+    final diag = (raw['diag'] ?? '').toString();
+    if (diag.isNotEmpty) lastDiag = diag;
+    pending.value = SharedMediaBatch(id, paths, total, failed, diag);
   }
 
   static Future<void> start() async {
@@ -1427,7 +1432,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     if (batch.paths.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
           content: Text(
-              'Nao deu pra ler ${batch.total} midia(s) compartilhada(s). Tenta compartilhar de novo, ou escolhe pelo botao Criar figurinhas.')));
+              'Nao deu pra ler ${batch.total} midia(s) compartilhada(s). Tenta compartilhar de novo, ou escolhe pelo botao Criar figurinhas.${batch.diag.isEmpty ? '' : '\nDetalhe: ${batch.diag}'}')));
       return;
     }
     _openingShared = true;
@@ -3097,6 +3102,25 @@ class _OwnerPanelState extends State<OwnerPanel> {
                       'Seus pacotes do catalogo: ${myOwnerPacks.length} pacotes, ${myOwnerPacks.fold<int>(0, (a, p) => a + p.count)} figurinhas (${myOwnerPacks.where((p) => p.premium).length} Premium).',
                       style: const TextStyle(
                           color: Colors.white60, fontSize: 13, height: 1.35)),
+                ]),
+          ),
+          const SizedBox(height: 18),
+          Container(
+            decoration: wispCard(radius: 24),
+            padding: const EdgeInsets.all(18),
+            child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  sectionTitle('Ultimo compartilhar',
+                      sub: 'Diagnostico do compartilhar pro app, so voce ve.',
+                      icon: Icons.share_outlined),
+                  const SizedBox(height: 10),
+                  Text(
+                      SharedInbox.lastDiag.isEmpty
+                          ? 'Nenhum compartilhamento nesta abertura do app.'
+                          : SharedInbox.lastDiag,
+                      style: const TextStyle(
+                          color: Colors.white60, fontSize: 12, height: 1.35)),
                 ]),
           ),
           const SizedBox(height: 18),

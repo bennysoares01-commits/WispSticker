@@ -1,10 +1,13 @@
 package com.benny.wispsticker
 
+import android.Manifest
 import android.app.Activity
+import android.content.pm.PackageManager
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
+import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.os.Build
 import android.webkit.MimeTypeMap
@@ -21,6 +24,7 @@ class MainActivity : FlutterActivity() {
     private var pendingShared: Map<String, Any>? = null
     private var shareCounter = 0
     private var dartReady = false
+    private var pendingRetryShare: Intent? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -107,16 +111,21 @@ class MainActivity : FlutterActivity() {
     // compartilhar e escolher o WispSticker. Copia as midias (ate 15)
     // pra pasta do app e entrega pro Flutter abrir a criacao do pacote.
     //
-    // Correcao v0.7.1: a permissao temporaria de leitura que o Android
-    // concede vale pras URIs do ClipData e do data do intent; a URI do
-    // EXTRA_STREAM nem sempre vem com permissao (era o caso do WhatsApp:
-    // chegava a lista, mas abrir cada arquivo era negado e o app abria
-    // vazio). Agora le ClipData primeiro, depois EXTRA_STREAM (com a API
-    // tipada nova e reserva generica) e o data, sem repetir. Tambem nao
-    // descarta mais pelo tipo informado pelo outro app (figurinha pode
-    // vir como octet-stream): copia os bytes e descobre o formato real
-    // pelo comeco do arquivo. O que falhar e contado e avisado.
-    private fun handleShareIntent(intent: Intent?) {
+    // Correcao v0.7.3 (a v0.7.1 nao resolveu no aparelho): figurinha
+    // compartilhada do WhatsApp pode vir como caminho de arquivo
+    // (file://) ou content:// SEM a permissao temporaria de leitura
+    // (o grant do Android so cobre data/ClipData, e nem todo app
+    // preenche os dois). Ai abrir pelo ContentResolver e negado.
+    // Agora a copia e feita na hora, no ato do intent, tentando:
+    // 1) ClipData, EXTRA_STREAM e data (todas as URIs, sem repetir);
+    // 2) ContentResolver (openInputStream/Asset/FileDescriptor);
+    // 3) arquivo direto pelo caminho (file://, caminho reconstruido
+    //    do content:// e pastas de figurinhas do WhatsApp);
+    // 4) galeria (MediaStore) pelo nome do arquivo.
+    // Se ainda falhar e o app nao tiver permissao de fotos, pede a
+    // permissao e tenta de novo sozinho ao voltar da tela do Android.
+    // O diagnostico (tipo, esquema, erro) vai pro painel do dono.
+    private fun handleShareIntent(intent: Intent?, isRetry: Boolean = false) {
         if (intent == null) return
         if (intent.action != Intent.ACTION_SEND &&
             intent.action != Intent.ACTION_SEND_MULTIPLE) return
@@ -126,12 +135,10 @@ class MainActivity : FlutterActivity() {
                 uris.add(uri)
             }
         }
-        // 1) ClipData: e pra essas URIs que a permissao temporaria vale.
         val clip = intent.clipData
         if (clip != null) {
             for (i in 0 until clip.itemCount) add(clip.getItemAt(i).uri)
         }
-        // 2) EXTRA_STREAM: uma Uri (SEND) ou lista (SEND_MULTIPLE).
         try {
             if (Build.VERSION.SDK_INT >= 33) {
                 add(intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java))
@@ -145,7 +152,6 @@ class MainActivity : FlutterActivity() {
                     ?.forEach { add(it) }
             }
         } catch (_: Exception) {
-            // Reserva: le o extra cru, aceitando Uri, lista ou array.
             try {
                 when (val raw = intent.extras?.get(Intent.EXTRA_STREAM)) {
                     is Uri -> add(raw)
@@ -156,55 +162,101 @@ class MainActivity : FlutterActivity() {
             } catch (_: Exception) {
             }
         }
-        // 3) data do intent, se vier.
         add(intent.data)
         if (uris.isEmpty()) return
         val total = uris.size
         val chosen = uris.take(15)
         val id = System.currentTimeMillis() * 1000 + (++shareCounter)
-        Thread {
-            val paths = mutableListOf<String>()
-            var failed = 0
-            val dir = File(cacheDir, "shared-media")
-            dir.mkdirs()
-            chosen.forEachIndexed { index, uri ->
-                try {
-                    val bytes = readSharedBytes(uri)
-                    if (bytes == null || bytes.isEmpty()) {
-                        failed++
-                        return@forEachIndexed
-                    }
-                    val type = try {
-                        contentResolver.getType(uri) ?: ""
-                    } catch (_: Exception) {
-                        ""
-                    }
-                    val ext = sniffExtension(bytes, type, uri)
-                    if (ext == null) {
-                        failed++
-                        return@forEachIndexed
-                    }
-                    val out = File(dir, "shared-$id-$index.$ext")
-                    out.writeBytes(bytes)
-                    if (out.length() > 0) paths.add(out.absolutePath)
-                    else failed++
-                } catch (_: Exception) {
+        val errors = mutableListOf<String>()
+        val paths = mutableListOf<String>()
+        var failed = 0
+        val dir = File(cacheDir, "shared-media")
+        dir.mkdirs()
+        // Copia sincrona, no ato: figurinha e pequena e assim nenhuma
+        // permissao temporaria expira no meio do caminho.
+        chosen.forEachIndexed { index, uri ->
+            try {
+                val bytes = readSharedBytes(uri, errors)
+                if (bytes == null || bytes.isEmpty()) {
                     failed++
+                    return@forEachIndexed
                 }
+                val type = try {
+                    contentResolver.getType(uri) ?: ""
+                } catch (_: Exception) {
+                    ""
+                }
+                val ext = sniffExtension(bytes, type, uri)
+                if (ext == null) {
+                    failed++
+                    errors.add("formato nao reconhecido (${bytes.size} bytes)")
+                    return@forEachIndexed
+                }
+                val out = File(dir, "shared-$id-$index.$ext")
+                out.writeBytes(bytes)
+                if (out.length() > 0) paths.add(out.absolutePath)
+                else failed++
+            } catch (e: Exception) {
+                failed++
+                errors.add("${e.javaClass.simpleName}: ${e.message ?: ""}")
             }
-            val payload = mapOf<String, Any>(
-                "id" to id, "paths" to paths, "total" to total,
-                "failed" to failed)
-            runOnUiThread {
-                pendingShared = payload
-                flushPendingShared()
+        }
+        val grant = (intent.flags and
+            Intent.FLAG_GRANT_READ_URI_PERMISSION) != 0
+        val diag = buildString {
+            append("acao=${intent.action?.substringAfterLast('.')} ")
+            append("tipo=${intent.type ?: "?"} ")
+            append("permissaoNoIntent=${if (grant) "sim" else "nao"} ")
+            append("clip=${clip?.itemCount ?: 0} ")
+            append("uris=" + uris.joinToString(",") {
+                "${it.scheme}://${it.authority ?: ""}"
+            })
+            if (errors.isNotEmpty()) {
+                append(" erros=" + errors.distinct().joinToString(" | ")
+                    .take(300))
             }
-        }.start()
+        }
+        // Falhou e falta permissao de fotos: pede e tenta de novo.
+        if (failed > 0 && !isRetry && !hasMediaPermission()) {
+            pendingRetryShare = intent
+            try {
+                requestPermissions(arrayOf(mediaPermission()), 202)
+                return
+            } catch (_: Exception) {
+                pendingRetryShare = null
+            }
+        }
+        pendingShared = mapOf<String, Any>(
+            "id" to id, "paths" to paths, "total" to total,
+            "failed" to failed, "diag" to diag)
+        flushPendingShared()
     }
 
-    // Le os bytes da midia compartilhada enquanto a permissao vale,
-    // tentando os tres caminhos que o Android oferece.
-    private fun readSharedBytes(uri: Uri): ByteArray? {
+    private fun mediaPermission(): String =
+        if (Build.VERSION.SDK_INT >= 33) Manifest.permission.READ_MEDIA_IMAGES
+        else Manifest.permission.READ_EXTERNAL_STORAGE
+
+    private fun hasMediaPermission(): Boolean =
+        checkSelfPermission(mediaPermission()) ==
+            PackageManager.PERMISSION_GRANTED
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int, permissions: Array<out String>,
+        grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == 202) {
+            val retry = pendingRetryShare
+            pendingRetryShare = null
+            if (retry != null) handleShareIntent(retry, isRetry = true)
+        }
+    }
+
+    // Le os bytes da midia compartilhada por todos os caminhos:
+    // ContentResolver, arquivo direto e galeria pelo nome.
+    private fun readSharedBytes(
+        uri: Uri, errors: MutableList<String>
+    ): ByteArray? {
         val maxBytes = 30 * 1024 * 1024
         fun readAll(input: java.io.InputStream?): ByteArray? {
             if (input == null) return null
@@ -213,23 +265,31 @@ class MainActivity : FlutterActivity() {
                 val buffer = ByteArray(64 * 1024)
                 while (true) {
                     val read = stream.read(buffer)
-                    if (read <= 0) break
+                    if (read < 0) break
+                    if (read == 0) continue
                     baos.write(buffer, 0, read)
                     if (baos.size() > maxBytes) return null
                 }
-                return baos.toByteArray()
+                val bytes = baos.toByteArray()
+                return if (bytes.isEmpty()) null else bytes
             }
         }
+        fun note(e: Exception) {
+            errors.add("${e.javaClass.simpleName}: ${e.message ?: ""}")
+        }
+        // 1) ContentResolver (cobre content:// com permissao).
         try {
             readAll(contentResolver.openInputStream(uri))?.let { return it }
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            note(e)
         }
         try {
             val afd = contentResolver.openAssetFileDescriptor(uri, "r")
             if (afd != null) {
                 afd.use { readAll(it.createInputStream())?.let { b -> return b } }
             }
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            note(e)
         }
         try {
             val pfd = contentResolver.openFileDescriptor(uri, "r")
@@ -239,9 +299,82 @@ class MainActivity : FlutterActivity() {
                         ?.let { b -> return b }
                 }
             }
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            note(e)
+        }
+        // 2) Arquivo direto: file://, caminho dentro do content:// e
+        // pastas de figurinhas do WhatsApp pelo nome do arquivo.
+        val candidates = mutableListOf<String>()
+        if (uri.scheme == "file") uri.path?.let { candidates.add(it) }
+        val segments = uri.pathSegments ?: emptyList()
+        val extIdx = segments.indexOf("external_files")
+        if (extIdx >= 0 && extIdx + 1 < segments.size) {
+            candidates.add("/storage/emulated/0/" +
+                segments.drop(extIdx + 1).joinToString("/"))
+        }
+        uri.path?.let {
+            if (it.startsWith("/storage/")) candidates.add(it)
+        }
+        val fileName = displayName(uri) ?: uri.lastPathSegment
+            ?.substringAfterLast('/')
+        if (!fileName.isNullOrEmpty() && fileName.contains('.')) {
+            for (base in listOf(
+                "/storage/emulated/0/Android/media/com.whatsapp/" +
+                    "WhatsApp/Media/WhatsApp Stickers",
+                "/storage/emulated/0/Android/media/com.whatsapp.w4b/" +
+                    "WhatsApp Business/Media/WhatsApp Stickers",
+                "/storage/emulated/0/WhatsApp/Media/WhatsApp Stickers",
+                "/storage/emulated/0/Android/media/com.whatsapp/" +
+                    "WhatsApp/Media/WhatsApp Images",
+                "/storage/emulated/0/Download",
+                "/storage/emulated/0/Pictures"
+            )) {
+                candidates.add("$base/$fileName")
+            }
+        }
+        for (path in candidates.distinct()) {
+            try {
+                val file = File(path)
+                if (file.isFile && file.length() in 1..maxBytes) {
+                    val bytes = file.readBytes()
+                    if (bytes.isNotEmpty()) return bytes
+                }
+            } catch (e: Exception) {
+                note(e)
+            }
+        }
+        // 3) Galeria (MediaStore) pelo nome do arquivo.
+        if (!fileName.isNullOrEmpty()) {
+            try {
+                val collection = MediaStore.Files.getContentUri("external")
+                contentResolver.query(
+                    collection, arrayOf(MediaStore.Files.FileColumns._ID),
+                    "${MediaStore.Files.FileColumns.DISPLAY_NAME} = ?",
+                    arrayOf(fileName), null)?.use { cursor ->
+                    if (cursor.moveToFirst()) {
+                        val mediaUri = Uri.withAppendedPath(
+                            collection, cursor.getLong(0).toString())
+                        readAll(contentResolver.openInputStream(mediaUri))
+                            ?.let { return it }
+                    }
+                }
+            } catch (e: Exception) {
+                note(e)
+            }
         }
         return null
+    }
+
+    private fun displayName(uri: Uri): String? {
+        return try {
+            contentResolver.query(
+                uri, arrayOf(OpenableColumns.DISPLAY_NAME),
+                null, null, null)?.use { cursor ->
+                if (cursor.moveToFirst()) cursor.getString(0) else null
+            }
+        } catch (_: Exception) {
+            null
+        }
     }
 
     // Formato real pelo comeco do arquivo (figurinha do WhatsApp e WebP,
