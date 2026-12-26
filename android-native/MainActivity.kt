@@ -106,74 +106,181 @@ class MainActivity : FlutterActivity() {
     // Compartilhar do WhatsApp/outro app: segurar nas figurinhas,
     // compartilhar e escolher o WispSticker. Copia as midias (ate 15)
     // pra pasta do app e entrega pro Flutter abrir a criacao do pacote.
+    //
+    // Correcao v0.7.1: a permissao temporaria de leitura que o Android
+    // concede vale pras URIs do ClipData e do data do intent; a URI do
+    // EXTRA_STREAM nem sempre vem com permissao (era o caso do WhatsApp:
+    // chegava a lista, mas abrir cada arquivo era negado e o app abria
+    // vazio). Agora le ClipData primeiro, depois EXTRA_STREAM (com a API
+    // tipada nova e reserva generica) e o data, sem repetir. Tambem nao
+    // descarta mais pelo tipo informado pelo outro app (figurinha pode
+    // vir como octet-stream): copia os bytes e descobre o formato real
+    // pelo comeco do arquivo. O que falhar e contado e avisado.
     private fun handleShareIntent(intent: Intent?) {
         if (intent == null) return
+        if (intent.action != Intent.ACTION_SEND &&
+            intent.action != Intent.ACTION_SEND_MULTIPLE) return
         val uris = mutableListOf<Uri>()
-        when (intent.action) {
-            Intent.ACTION_SEND -> {
-                @Suppress("DEPRECATION")
-                (intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM))
-                    ?.let { uris.add(it) }
+        fun add(uri: Uri?) {
+            if (uri != null && uris.none { it.toString() == uri.toString() }) {
+                uris.add(uri)
             }
-            Intent.ACTION_SEND_MULTIPLE -> {
+        }
+        // 1) ClipData: e pra essas URIs que a permissao temporaria vale.
+        val clip = intent.clipData
+        if (clip != null) {
+            for (i in 0 until clip.itemCount) add(clip.getItemAt(i).uri)
+        }
+        // 2) EXTRA_STREAM: uma Uri (SEND) ou lista (SEND_MULTIPLE).
+        try {
+            if (Build.VERSION.SDK_INT >= 33) {
+                add(intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java))
+                intent.getParcelableArrayListExtra(
+                    Intent.EXTRA_STREAM, Uri::class.java)?.forEach { add(it) }
+            } else {
+                @Suppress("DEPRECATION")
+                add(intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM))
                 @Suppress("DEPRECATION")
                 intent.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM)
-                    ?.let { uris.addAll(it) }
+                    ?.forEach { add(it) }
             }
-            else -> return
-        }
-        if (uris.isEmpty()) {
-            val clip = intent.clipData
-            if (clip != null) {
-                for (i in 0 until clip.itemCount) {
-                    clip.getItemAt(i).uri?.let { uris.add(it) }
+        } catch (_: Exception) {
+            // Reserva: le o extra cru, aceitando Uri, lista ou array.
+            try {
+                when (val raw = intent.extras?.get(Intent.EXTRA_STREAM)) {
+                    is Uri -> add(raw)
+                    is Iterable<*> -> raw.forEach { if (it is Uri) add(it) }
+                    is Array<*> -> raw.forEach { if (it is Uri) add(it) }
+                    is String -> add(Uri.parse(raw))
                 }
+            } catch (_: Exception) {
             }
         }
+        // 3) data do intent, se vier.
+        add(intent.data)
         if (uris.isEmpty()) return
         val total = uris.size
         val chosen = uris.take(15)
         val id = System.currentTimeMillis() * 1000 + (++shareCounter)
         Thread {
             val paths = mutableListOf<String>()
+            var failed = 0
             val dir = File(cacheDir, "shared-media")
             dir.mkdirs()
             chosen.forEachIndexed { index, uri ->
                 try {
-                    val type = contentResolver.getType(uri) ?: ""
-                    if (type.isNotEmpty() &&
-                        !type.startsWith("image/") &&
-                        !type.startsWith("video/")) {
+                    val bytes = readSharedBytes(uri)
+                    if (bytes == null || bytes.isEmpty()) {
+                        failed++
                         return@forEachIndexed
                     }
-                    var ext = MimeTypeMap.getSingleton()
-                        .getExtensionFromMimeType(type)
-                    if (ext.isNullOrEmpty()) {
-                        ext = uri.lastPathSegment
-                            ?.substringAfterLast('.', "")
-                            ?.lowercase()
+                    val type = try {
+                        contentResolver.getType(uri) ?: ""
+                    } catch (_: Exception) {
+                        ""
                     }
-                    if (ext.isNullOrEmpty() || ext.length > 5) {
-                        ext = if (type.startsWith("video/")) "mp4" else "webp"
+                    val ext = sniffExtension(bytes, type, uri)
+                    if (ext == null) {
+                        failed++
+                        return@forEachIndexed
                     }
                     val out = File(dir, "shared-$id-$index.$ext")
-                    val input = contentResolver.openInputStream(uri)
-                        ?: return@forEachIndexed
-                    input.use { stream ->
-                        FileOutputStream(out).use { fos -> stream.copyTo(fos) }
-                    }
+                    out.writeBytes(bytes)
                     if (out.length() > 0) paths.add(out.absolutePath)
+                    else failed++
                 } catch (_: Exception) {
-                    // Midia ilegivel e pulada; o app avisa se nada vier.
+                    failed++
                 }
             }
             val payload = mapOf<String, Any>(
-                "id" to id, "paths" to paths, "total" to total)
+                "id" to id, "paths" to paths, "total" to total,
+                "failed" to failed)
             runOnUiThread {
                 pendingShared = payload
                 flushPendingShared()
             }
         }.start()
+    }
+
+    // Le os bytes da midia compartilhada enquanto a permissao vale,
+    // tentando os tres caminhos que o Android oferece.
+    private fun readSharedBytes(uri: Uri): ByteArray? {
+        val maxBytes = 30 * 1024 * 1024
+        fun readAll(input: java.io.InputStream?): ByteArray? {
+            if (input == null) return null
+            input.use { stream ->
+                val baos = ByteArrayOutputStream()
+                val buffer = ByteArray(64 * 1024)
+                while (true) {
+                    val read = stream.read(buffer)
+                    if (read <= 0) break
+                    baos.write(buffer, 0, read)
+                    if (baos.size() > maxBytes) return null
+                }
+                return baos.toByteArray()
+            }
+        }
+        try {
+            readAll(contentResolver.openInputStream(uri))?.let { return it }
+        } catch (_: Exception) {
+        }
+        try {
+            val afd = contentResolver.openAssetFileDescriptor(uri, "r")
+            if (afd != null) {
+                afd.use { readAll(it.createInputStream())?.let { b -> return b } }
+            }
+        } catch (_: Exception) {
+        }
+        try {
+            val pfd = contentResolver.openFileDescriptor(uri, "r")
+            if (pfd != null) {
+                pfd.use {
+                    readAll(java.io.FileInputStream(it.fileDescriptor))
+                        ?.let { b -> return b }
+                }
+            }
+        } catch (_: Exception) {
+        }
+        return null
+    }
+
+    // Formato real pelo comeco do arquivo (figurinha do WhatsApp e WebP,
+    // mesmo quando o tipo informado vem generico). Null = nao e midia.
+    private fun sniffExtension(bytes: ByteArray, type: String, uri: Uri): String? {
+        fun starts(vararg marks: Int): Boolean {
+            if (bytes.size < marks.size) return false
+            for (i in marks.indices) {
+                if (bytes[i].toInt() and 0xFF != marks[i]) return false
+            }
+            return true
+        }
+        fun ascii(from: Int, text: String): Boolean {
+            if (bytes.size < from + text.length) return false
+            for (i in text.indices) {
+                if (bytes[from + i].toInt().toChar() != text[i]) return false
+            }
+            return true
+        }
+        return when {
+            ascii(0, "RIFF") && ascii(8, "WEBP") -> "webp"
+            ascii(0, "GIF8") -> "gif"
+            starts(0x89, 0x50, 0x4E, 0x47) -> "png"
+            starts(0xFF, 0xD8, 0xFF) -> "jpg"
+            ascii(4, "ftyp") -> "mp4"
+            type.startsWith("image/") || type.startsWith("video/") -> {
+                var ext = MimeTypeMap.getSingleton()
+                    .getExtensionFromMimeType(type)
+                if (ext.isNullOrEmpty() || ext.length > 5) {
+                    ext = uri.lastPathSegment
+                        ?.substringAfterLast('.', "")?.lowercase()
+                }
+                if (ext.isNullOrEmpty() || ext.length > 5) {
+                    ext = if (type.startsWith("video/")) "mp4" else "webp"
+                }
+                ext
+            }
+            else -> null
+        }
     }
 
     // So entrega quando o Flutter ja registrou o ouvinte (sharedReady),

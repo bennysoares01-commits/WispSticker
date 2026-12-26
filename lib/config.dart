@@ -1,5 +1,5 @@
 class WispConfig {
-  static const String version = '0.7.0';
+  static const String version = '0.7.2';
   static const String appName = 'WispSticker';
   static const String ownerEmail = 'benilsonmartins662@gmail.com';
   static const String ownerCredit = 'Feito por Benny';

@@ -230,7 +230,8 @@ class SharedMediaBatch {
   final int id;
   final List<String> paths;
   final int total;
-  const SharedMediaBatch(this.id, this.paths, this.total);
+  final int failed; // quantas nao deu pra ler (as outras carregam)
+  const SharedMediaBatch(this.id, this.paths, this.total, this.failed);
 }
 
 class SharedInbox {
@@ -250,7 +251,8 @@ class SharedInbox {
         .take(15)
         .toList();
     final total = (raw['total'] as num?)?.toInt() ?? paths.length;
-    pending.value = SharedMediaBatch(id, paths, total);
+    final failed = (raw['failed'] as num?)?.toInt() ?? 0;
+    pending.value = SharedMediaBatch(id, paths, total, failed);
   }
 
   static Future<void> start() async {
@@ -1423,9 +1425,9 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     if (batch == null) return;
     SharedInbox.pending.value = null;
     if (batch.paths.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
           content: Text(
-              'Nao deu pra ler o que foi compartilhado. Tenta de novo.')));
+              'Nao deu pra ler ${batch.total} midia(s) compartilhada(s). Tenta compartilhar de novo, ou escolhe pelo botao Criar figurinhas.')));
       return;
     }
     _openingShared = true;
@@ -1437,6 +1439,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                     owner: isOwner,
                     sharedPaths: batch.paths,
                     sharedTotal: batch.total,
+                    sharedFailed: batch.failed,
                   )));
       if (created == true) await _load();
     } finally {
@@ -1719,9 +1722,13 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     return InkWell(
       borderRadius: BorderRadius.circular(22),
       onTap: () async {
-        await Navigator.push(
+        final deleted = await Navigator.push<bool>(
             context, MaterialPageRoute(builder: (_) => PackPage(pack: pack)));
-        _load();
+        await _load();
+        if (deleted == true && mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+              content: Text('Pacote "${pack.name}" apagado.')));
+        }
       },
       child: Container(
         decoration: wispCard(premium: pack.premium),
@@ -1737,6 +1744,36 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
               ),
               if (pack.premium)
                 Positioned(left: 7, top: 7, child: premiumBadge()),
+              if (mine.any((p) => p.id == pack.id))
+                Positioned(
+                  right: 4,
+                  top: 4,
+                  child: Material(
+                    color: Colors.black54,
+                    shape: const CircleBorder(),
+                    child: IconButton(
+                      icon: const Icon(Icons.delete_outline,
+                          color: Colors.redAccent, size: 19),
+                      tooltip: 'Apagar meu pacote',
+                      visualDensity: VisualDensity.compact,
+                      onPressed: () async {
+                        if (!await confirmDeletePack(context, pack) ||
+                            !mounted) {
+                          return;
+                        }
+                        await LocalPacks.remove(
+                            LocalPacks.mineKey, pack.id);
+                        await _load();
+                        if (mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(
+                                  content: Text(
+                                      'Pacote "${pack.name}" apagado.')));
+                        }
+                      },
+                    ),
+                  ),
+                ),
               if (locked)
                 Positioned(
                   right: 7,
@@ -2015,6 +2052,33 @@ class _BuyPackPageState extends State<BuyPackPage> {
   }
 }
 
+
+/// Confirmacao antes de apagar um pacote (proprio ou do dono),
+/// pra nao apagar sem querer.
+Future<bool> confirmDeletePack(BuildContext context, StickerPack pack) async {
+  final ok = await showDialog<bool>(
+    context: context,
+    builder: (_) => AlertDialog(
+      title: const Text('Apagar pacote?'),
+      content: Text(
+          'Apagar "${pack.name}" (${pack.count} figurinhas) do WispSticker? '
+          'Isso apaga o pacote e os arquivos dele neste aparelho e nao tem volta. '
+          'Se ele ja foi adicionado no WhatsApp, ele continua la.'),
+      actions: [
+        TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancelar')),
+        TextButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Apagar',
+                style: TextStyle(
+                    color: Colors.redAccent, fontWeight: FontWeight.w900))),
+      ],
+    ),
+  );
+  return ok == true;
+}
+
 class PackPage extends StatefulWidget {
   final StickerPack pack;
   const PackPage({super.key, required this.pack});
@@ -2025,6 +2089,8 @@ class PackPage extends StatefulWidget {
 class _PackPageState extends State<PackPage> {
   bool busy = false;
   bool locked = false;
+  bool isMine = false;
+  bool deleting = false;
   double price = WispConfig.premiumPackPrice;
 
   @override
@@ -2037,11 +2103,28 @@ class _PackPageState extends State<PackPage> {
     final email = await LocalAccount.currentEmail();
     final general = await Premium.packPrice();
     final open = await Premium.isPackUnlocked(email, widget.pack);
+    final mine = await LocalPacks.load(LocalPacks.mineKey, owner: false);
     if (mounted) {
       setState(() {
+        isMine = mine.any((p) => p.id == widget.pack.id);
         locked = !open;
         price = widget.pack.price > 0 ? widget.pack.price : general;
       });
+    }
+  }
+
+  Future<void> _deleteMine() async {
+    if (!await confirmDeletePack(context, widget.pack) || !mounted) return;
+    setState(() => deleting = true);
+    try {
+      await LocalPacks.remove(LocalPacks.mineKey, widget.pack.id);
+      if (mounted) Navigator.pop(context, true);
+    } catch (_) {
+      if (mounted) {
+        setState(() => deleting = false);
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+            content: Text('Nao deu pra apagar o pacote. Tenta de novo.')));
+      }
     }
   }
 
@@ -2051,7 +2134,16 @@ class _PackPageState extends State<PackPage> {
     return Scaffold(
       appBar: AppBar(
           title: Text(pack.name,
-              style: const TextStyle(fontWeight: FontWeight.w800))),
+              style: const TextStyle(fontWeight: FontWeight.w800)),
+          actions: [
+            if (isMine)
+              IconButton(
+                icon: const Icon(Icons.delete_outline,
+                    color: Colors.redAccent),
+                tooltip: 'Apagar meu pacote',
+                onPressed: deleting ? null : _deleteMine,
+              ),
+          ]),
       body: WispBackground(
         child: Column(children: [
         Padding(
@@ -2123,7 +2215,8 @@ class _PackPageState extends State<PackPage> {
         ),
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 8, 16, 20),
-          child: locked
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+          locked
               ? gradButton('Comprar pacote - ${money(price)}', () async {
                   final email = await LocalAccount.currentEmail();
                   await SalesLog.add('pacote_premium', email, pack.name,
@@ -2163,6 +2256,25 @@ class _PackPageState extends State<PackPage> {
                   },
             icon: Icons.chat_bubble_outline,
           ),
+          if (isMine) ...[
+            const SizedBox(height: 10),
+            SizedBox(
+              width: double.infinity,
+              child: OutlinedButton.icon(
+                onPressed: deleting ? null : _deleteMine,
+                icon: const Icon(Icons.delete_outline,
+                    color: Colors.redAccent),
+                label: Text(deleting ? 'Apagando...' : 'Apagar meu pacote',
+                    style: const TextStyle(
+                        color: Colors.redAccent,
+                        fontWeight: FontWeight.w800)),
+                style: OutlinedButton.styleFrom(
+                    side: const BorderSide(color: Colors.redAccent),
+                    padding: const EdgeInsets.symmetric(vertical: 13)),
+              ),
+            ),
+          ],
+          ]),
         ),
         ]),
       ),
@@ -2392,11 +2504,13 @@ class PackBuilder extends StatefulWidget {
   final bool owner;
   final List<String> sharedPaths;
   final int sharedTotal;
+  final int sharedFailed;
   const PackBuilder({
     super.key,
     required this.owner,
     this.sharedPaths = const [],
     this.sharedTotal = 0,
+    this.sharedFailed = 0,
   });
   @override
   State<PackBuilder> createState() => _PackBuilderState();
@@ -2423,7 +2537,10 @@ class _PackBuilderState extends State<PackBuilder> {
           .take(15)
           .map((e) => Draft(e))
           .toList();
-      if (videos > 0) {
+      if (widget.sharedFailed > 0) {
+        msg =
+            '${widget.sharedFailed} de ${widget.sharedTotal} midia(s) nao deu pra ler, carreguei as outras. Da pra completar pelo botao de escolher.';
+      } else if (videos > 0) {
         msg = videoWarning;
       } else if (widget.sharedTotal > 15) {
         msg =
@@ -3162,7 +3279,12 @@ class _OwnerPanelState extends State<OwnerPanel> {
                       IconButton(
                         icon: const Icon(Icons.delete_outline,
                             color: Colors.redAccent),
+                        tooltip: 'Apagar pacote',
                         onPressed: () async {
+                          if (!await confirmDeletePack(context, pack) ||
+                              !mounted) {
+                            return;
+                          }
                           await LocalPacks.remove(
                               LocalPacks.ownerKey, pack.id);
                           await _load();

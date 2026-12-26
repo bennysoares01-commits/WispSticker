@@ -1,13 +1,29 @@
 # WispSticker
 
-Versao 0.7.0 - pacotes de figurinhas pra galera, by Benny.
+Versao 0.7.2 - pacotes de figurinhas pra galera, by Benny.
 
-App leve (v0.7.0): saiu o conversor pesado que deixava o APK com
+App leve (v0.7.1): saiu o conversor pesado que deixava o APK com
 98MB. Video da galeria nao vira figurinha dentro do app (se
 compartilhar um video pro WispSticker, ele avisa); gif e
 figurinha animada compartilhada do WhatsApp continuam animadas.
 O APK agora sai separado por arquitetura (arm64 e arm): no
 Galaxy instala o app-arm64-v8a-release.apk.
+
+Correcao v0.7.1 (compartilhar do WhatsApp abria vazio): a leitura
+do compartilhamento agora pega as midias pelo ClipData (e pra elas
+que vale a permissao temporaria do Android), depois pelo
+EXTRA_STREAM e pelo data, descobre o formato real pelos bytes
+(figurinha WebP mesmo com tipo generico) e, se alguma midia nao
+der pra ler, carrega as outras e avisa quantas falharam.
+
+Novidade v0.7.2: quem criou o proprio pacote pode apagar ele.
+Em Meus pacotes, o card tem o icone de apagar e, dentro do
+pacote, tem o botao Apagar meu pacote (e o icone no topo).
+Sempre pede confirmacao antes, pra nao apagar sem querer, e
+apaga o pacote e os arquivos dele do aparelho. Se o pacote ja
+foi adicionado no WhatsApp, ele continua la. O dono continua
+apagando os pacotes dele no painel, agora tambem com
+confirmacao.
 
 App 100% no aparelho, sem servidor e sem curtidas. O app comeca
 sem pacotes de exemplo: as figurinhas sao as que o dono coloca no
@@ -90,7 +106,7 @@ mantem conta e pacotes deste aparelho. Pacotes criados em versoes
 anteriores continuam abrindo; se algum tinha contorno branco
 antigo, ele ja esta gravado na imagem daquele pacote.
 
-## Honestidade da v0.7.0
+## Honestidade da v0.7.2
 
 - Sem conversor pesado: gif vira WebP animado com os quadros
   decodificados pelo Flutter e comprimidos pelo Android; audio
