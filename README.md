@@ -1,6 +1,6 @@
 # WispSticker
 
-Versao 0.2.2 - pacotes de figurinhas pra galera, by Benny.
+Versao 0.2.3 - pacotes de figurinhas pra galera, by Benny.
 
 Catalogo expandido: 85 pacotes e 1020 figurinhas - 35 de animes
 variados, 12 dos meses do ano, fofas, animais, zoeira, frases,
@@ -24,6 +24,15 @@ compila e publica o artefato WispSticker-APK.
 Na pasta server: `OWNER_PASSWORD='sua-senha' node index.js` (porta 8791).
 Sem Firebase. O endereco do servidor fica nos tres pontinhos do app,
 nunca na tela de login.
+
+## Conta sem servidor (v0.2.3)
+
+Criar conta e entrar funcionam sem servidor: a conta fica guardada
+no aparelho (senha so em hash com sal), o catalogo completo abre,
+da pra criar pacote privado e curtir offline. Quando o servidor
+estiver ligado, o app sincroniza a conta, pacotes publicados,
+curtidas e downloads, e o painel do dono volta a valer. Erro de
+conexao nunca aparece cru pra pessoa.
 
 ## Honestidade da v0.2
 

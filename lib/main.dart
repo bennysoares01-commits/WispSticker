@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 import 'dart:ui' as ui;
+import 'package:crypto/crypto.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
@@ -47,27 +49,234 @@ class WispStickerApp extends StatelessWidget {
   }
 }
 
+/// Erro ja traduzido pra pessoa: nunca mostrar erro cru de rede.
+class FriendlyException implements Exception {
+  final String message;
+  final int? statusCode;
+  final bool connection;
+  FriendlyException(this.message, {this.statusCode, this.connection = false});
+  @override
+  String toString() => message;
+}
+
+const offlineMsg =
+    'Servidor desligado agora. Voce continua usando o app normalmente; sincroniza quando ele voltar.';
+
+String friendlyError(Object e) {
+  if (e is FriendlyException) return e.message;
+  final s = e.toString();
+  if (s.contains('SocketException') ||
+      s.contains('ClientException') ||
+      s.contains('Connection refused') ||
+      s.contains('TimeoutException') ||
+      s.contains('Failed host lookup')) {
+    return offlineMsg;
+  }
+  final clean = s.replaceFirst('Exception: ', '');
+  // Mensagens nossas, curtas e em portugues, podem aparecer.
+  if (!clean.contains('://') && !clean.contains('127.0.0.1') && clean.length < 140) {
+    return clean;
+  }
+  return 'Nao deu agora. Tenta de novo daqui a pouco.';
+}
+
 class Api {
   static Future<String> server() async {
     final p = await SharedPreferences.getInstance();
     return p.getString('server') ?? WispConfig.defaultServer;
   }
 
-  static Future<Map<String, dynamic>> call(String method, String path, [Map<String, dynamic>? data]) async {
+  static Future<Map<String, dynamic>> call(String method, String path,
+      [Map<String, dynamic>? data, int timeoutSeconds = 8]) async {
     final p = await SharedPreferences.getInstance();
     final token = p.getString('token') ?? '';
     final uri = Uri.parse('${await server()}$path');
     final headers = {'Content-Type': 'application/json', if (token.isNotEmpty) 'Authorization': 'Bearer $token'};
-    final r = method == 'GET'
-        ? await http.get(uri, headers: headers).timeout(const Duration(seconds: 12))
-        : method == 'DELETE'
-            ? await http.delete(uri, headers: headers).timeout(const Duration(seconds: 12))
-            : await http.post(uri, headers: headers, body: jsonEncode(data ?? {})).timeout(const Duration(seconds: 20));
-    final decoded = jsonDecode(r.body.isEmpty ? '{}' : r.body);
+    http.Response r;
+    try {
+      r = method == 'GET'
+          ? await http.get(uri, headers: headers).timeout(Duration(seconds: timeoutSeconds))
+          : method == 'DELETE'
+              ? await http.delete(uri, headers: headers).timeout(Duration(seconds: timeoutSeconds))
+              : await http.post(uri, headers: headers, body: jsonEncode(data ?? {}))
+                  .timeout(Duration(seconds: timeoutSeconds));
+    } catch (e) {
+      throw FriendlyException(offlineMsg, connection: true);
+    }
+    dynamic decoded;
+    try {
+      decoded = jsonDecode(r.body.isEmpty ? '{}' : r.body);
+    } catch (_) {
+      throw FriendlyException('O servidor respondeu estranho. Tenta de novo daqui a pouco.',
+          statusCode: r.statusCode);
+    }
     if (r.statusCode >= 400) {
-      throw Exception(decoded is Map ? (decoded['error'] ?? 'Erro ${r.statusCode}') : 'Erro ${r.statusCode}');
+      throw FriendlyException(
+          decoded is Map ? (decoded['error'] ?? 'Nao deu agora.').toString() : 'Nao deu agora.',
+          statusCode: r.statusCode);
     }
     return Map<String, dynamic>.from(decoded as Map);
+  }
+}
+
+/// Conta local no aparelho: e-mail + senha so em hash com sal.
+/// O app inteiro funciona com ela, mesmo sem servidor.
+class LocalAccount {
+  static String _hash(String salt, String password) {
+    var bytes = utf8.encode('$salt:$password');
+    for (var i = 0; i < 10000; i++) {
+      bytes = sha256.convert(bytes).bytes;
+    }
+    return base64Encode(bytes);
+  }
+
+  static Future<Map<String, dynamic>> _all(SharedPreferences p) async {
+    try {
+      return Map<String, dynamic>.from(jsonDecode(p.getString('localAccounts') ?? '{}') as Map);
+    } catch (_) {
+      return {};
+    }
+  }
+
+  static Future<bool> exists(String email) async {
+    final p = await SharedPreferences.getInstance();
+    return (await _all(p)).containsKey(email);
+  }
+
+  static Future<void> create(String email, String password) async {
+    final p = await SharedPreferences.getInstance();
+    final all = await _all(p);
+    final rnd = Random.secure();
+    final salt = base64Encode(List<int>.generate(16, (_) => rnd.nextInt(256)));
+    all[email] = {'salt': salt, 'hash': _hash(salt, password), 'createdAt': DateTime.now().millisecondsSinceEpoch};
+    await p.setString('localAccounts', jsonEncode(all));
+  }
+
+  static Future<bool> check(String email, String password) async {
+    final p = await SharedPreferences.getInstance();
+    final rec = (await _all(p))[email];
+    if (rec is! Map) return false;
+    return rec['hash'] == _hash(rec['salt'].toString(), password);
+  }
+
+  static Future<void> startSession(String email) async {
+    final p = await SharedPreferences.getInstance();
+    await p.setString('localEmail', email);
+    await p.setString('email', email);
+    await p.setBool('isOwner', email == WispConfig.ownerEmail);
+  }
+
+  static Future<String> currentEmail() async {
+    final p = await SharedPreferences.getInstance();
+    return p.getString('localEmail') ?? p.getString('email') ?? '';
+  }
+
+  /// Com o servidor ligado, cria/entra na conta de la e guarda o token.
+  /// Sem servidor, nao faz nada: a conta local ja vale.
+  static Future<bool> syncWithServer(String email, String password, {required bool register}) async {
+    try {
+      Map<String, dynamic> r;
+      if (register && email != WispConfig.ownerEmail) {
+        try {
+          r = await Api.call('POST', '/api/register', {'email': email, 'password': password}, 5);
+        } on FriendlyException catch (e) {
+          if (e.statusCode != 409) rethrow;
+          r = await Api.call('POST', '/api/login', {'email': email, 'password': password}, 5);
+        }
+      } else {
+        try {
+          r = await Api.call('POST', '/api/login', {'email': email, 'password': password}, 5);
+        } on FriendlyException catch (e) {
+          // Conta local nova que o servidor ainda nao conhece: cria la.
+          if (e.statusCode != 401 || email == WispConfig.ownerEmail) rethrow;
+          r = await Api.call('POST', '/api/register', {'email': email, 'password': password}, 5);
+        }
+      }
+      final p = await SharedPreferences.getInstance();
+      await p.setString('token', r['token'].toString());
+      await p.setBool('isOwner', r['isOwner'] == true);
+      await p.setBool('syncPending', false);
+      return true;
+    } catch (_) {
+      final p = await SharedPreferences.getInstance();
+      await p.setBool('syncPending', true);
+      return false;
+    }
+  }
+}
+
+/// Fila do que foi feito offline (curtida, download, pacote publicado)
+/// pra sincronizar quando o servidor voltar.
+class SyncQueue {
+  static Future<List<Map<String, dynamic>>> _load(SharedPreferences p) async {
+    try {
+      return (jsonDecode(p.getString('pendingActions') ?? '[]') as List)
+          .map((e) => Map<String, dynamic>.from(e as Map)).toList();
+    } catch (_) {
+      return [];
+    }
+  }
+
+  static Future<void> _save(SharedPreferences p, List<Map<String, dynamic>> list) =>
+      p.setString('pendingActions', jsonEncode(list));
+
+  static Future<void> add(Map<String, dynamic> action) async {
+    final p = await SharedPreferences.getInstance();
+    action['email'] = await LocalAccount.currentEmail();
+    var list = await _load(p);
+    if (action['type'] == 'like') {
+      list = list.where((a) => !(a['type'] == 'like' && a['id'] == action['id'] && a['email'] == action['email'])).toList();
+    }
+    list.add(action);
+    await _save(p, list);
+  }
+
+  static Future<List<Map<String, dynamic>>> pending() async {
+    final p = await SharedPreferences.getInstance();
+    return _load(p);
+  }
+
+  /// Manda a fila pro servidor. Sem token ou sem servidor, guarda pra depois.
+  static Future<bool> flush() async {
+    final p = await SharedPreferences.getInstance();
+    if ((p.getString('token') ?? '').isEmpty) return false;
+    final email = await LocalAccount.currentEmail();
+    final list = await _load(p);
+    final rest = <Map<String, dynamic>>[];
+    var ok = true;
+    for (final a in list) {
+      if (a['email'] != email) { rest.add(a); continue; }
+      try {
+        switch (a['type']) {
+          case 'like':
+            await Api.call('POST', '/api/packs/${a['id']}/like', {'liked': a['liked'] == true}, 6);
+            break;
+          case 'download':
+            await Api.call('POST', '/api/packs/${a['id']}/download', {}, 6);
+            break;
+          case 'publish':
+            final images = <String>[];
+            for (final f in (a['files'] as List? ?? [])) {
+              final png = await _photoSquarePng(f.toString());
+              images.add('data:image/png;base64,${base64Encode(png)}');
+            }
+            await Api.call('POST', '/api/packs',
+                {'name': a['name'], 'category': 'Da galera', 'images': images}, 30);
+            break;
+          case 'ownerPack':
+            await Api.call('POST', '/api/packs', {
+              'name': a['name'], 'category': a['category'], 'motif': a['motif'],
+              'colors': a['colors'], 'phrases': a['phrases'],
+            }, 15);
+            break;
+        }
+      } catch (_) {
+        ok = false;
+        rest.add(a);
+      }
+    }
+    await _save(p, rest);
+    return ok && rest.where((a) => a['email'] == email).isEmpty;
   }
 }
 
@@ -89,7 +298,7 @@ class _GateState extends State<Gate> {
   Future<void> _check() async {
     final p = await SharedPreferences.getInstance();
     setState(() {
-      logged = (p.getString('token') ?? '').isNotEmpty;
+      logged = (p.getString('localEmail') ?? '').isNotEmpty || (p.getString('token') ?? '').isNotEmpty;
       loading = false;
     });
   }
@@ -151,17 +360,55 @@ class _LoginState extends State<Login> {
   String? error;
 
   Future<void> _go() async {
+    final mail = email.text.trim().toLowerCase();
+    final password = pass.text;
+    if (!mail.contains('@') || !mail.contains('.')) {
+      setState(() => error = 'Coloca um e-mail valido.');
+      return;
+    }
+    if (password.length < 4) {
+      setState(() => error = 'A senha precisa de pelo menos 4 caracteres.');
+      return;
+    }
     setState(() { busy = true; error = null; });
     try {
-      final r = await Api.call('POST', register ? '/api/register' : '/api/login',
-          {'email': email.text.trim(), 'password': pass.text});
-      final p = await SharedPreferences.getInstance();
-      await p.setString('token', r['token'] as String);
-      await p.setString('email', r['email'] as String);
-      await p.setBool('isOwner', r['isOwner'] == true);
-      widget.onDone();
+      if (register) {
+        if (await LocalAccount.exists(mail)) {
+          setState(() => error = 'Essa conta ja existe neste aparelho. Entra com sua senha.');
+          return;
+        }
+        await LocalAccount.create(mail, password);
+        await LocalAccount.startSession(mail);
+        // Servidor ligado: sincroniza a conta. Desligado: entra do mesmo jeito.
+        await LocalAccount.syncWithServer(mail, password, register: true);
+        widget.onDone();
+      } else if (await LocalAccount.exists(mail)) {
+        if (!await LocalAccount.check(mail, password)) {
+          setState(() => error = 'E-mail ou senha errados.');
+          return;
+        }
+        await LocalAccount.startSession(mail);
+        await LocalAccount.syncWithServer(mail, password, register: false);
+        widget.onDone();
+      } else {
+        // Conta que so existe no servidor (aparelho novo): tenta la.
+        // Sem servidor, orienta a criar a conta local.
+        try {
+          final r = await Api.call('POST', '/api/login', {'email': mail, 'password': password}, 5);
+          await LocalAccount.create(mail, password);
+          await LocalAccount.startSession(mail);
+          final p = await SharedPreferences.getInstance();
+          await p.setString('token', r['token'].toString());
+          await p.setBool('isOwner', r['isOwner'] == true);
+          widget.onDone();
+        } on FriendlyException catch (e) {
+          setState(() => error = e.connection
+              ? 'Conta nao achada neste aparelho. Cria uma conta pra entrar sem servidor.'
+              : 'E-mail ou senha errados.');
+        }
+      }
     } catch (e) {
-      setState(() => error = e.toString().replaceFirst('Exception: ', ''));
+      setState(() => error = friendlyError(e));
     } finally {
       if (mounted) setState(() => busy = false);
     }
@@ -200,9 +447,11 @@ class _LoginState extends State<Login> {
           const SizedBox(height: 20),
           gradButton(busy ? 'Aguarda...' : (register ? 'Criar conta' : 'Entrar'), busy ? null : _go, icon: Icons.login),
           TextButton(
-            onPressed: () => setState(() => register = !register),
+            onPressed: () => setState(() { register = !register; show = false; error = null; }),
             child: Text(register ? 'Ja tenho conta, entrar' : 'Criar conta nova'),
           ),
+          const Text('Funciona sem servidor: sua conta fica guardada neste aparelho.',
+              textAlign: TextAlign.center, style: TextStyle(color: Colors.white38, fontSize: 13)),
         ]),
       ),
     );
@@ -232,22 +481,72 @@ class _HomeState extends State<Home> {
 
   Future<void> _load() async {
     final p = await SharedPreferences.getInstance();
-    isOwner = p.getBool('isOwner') ?? false;
+    final mail = await LocalAccount.currentEmail();
+    isOwner = (p.getBool('isOwner') ?? false) || mail == WispConfig.ownerEmail;
     mine = _loadMine(p);
+    // Catalogo completo aparece na hora, sem esperar servidor.
+    _applyLocalStats(p, mail);
+    packs = List.of(builtinPacks);
+    if (mounted) setState(() => loading = false);
+    await _sync(p, mail);
+  }
+
+  void _applyLocalStats(SharedPreferences p, String mail) {
+    Map<String, dynamic> known = {};
     try {
-      final r = await Api.call('GET', '/api/packs');
+      known = Map<String, dynamic>.from(jsonDecode(p.getString('knownStats') ?? '{}') as Map);
+    } catch (_) {}
+    final liked = (p.getStringList('localLikes:$mail') ?? []).toSet();
+    for (final pack in builtinPacks) {
+      final st = known[pack.id];
+      pack.likes = st is Map ? (st['likes'] as num?)?.toInt() ?? 0 : 0;
+      pack.downloads = st is Map ? (st['downloads'] as num?)?.toInt() ?? 0 : 0;
+      pack.liked = liked.contains(pack.id);
+      if (pack.liked && pack.likes < 1) pack.likes = 1;
+    }
+  }
+
+  Future<void> _saveKnownStats(SharedPreferences p) async {
+    final known = <String, dynamic>{};
+    for (final pack in packs) {
+      known[pack.id] = {'likes': pack.likes, 'downloads': pack.downloads, 'liked': pack.liked};
+    }
+    await p.setString('knownStats', jsonEncode(known));
+  }
+
+  /// Servidor ligado: manda a fila offline e busca pacotes/curtidas de la.
+  /// Desligado: fica tudo como esta, com aviso amigavel.
+  Future<void> _sync(SharedPreferences p, String mail) async {
+    try {
+      await SyncQueue.flush();
+      final r = await Api.call('GET', '/api/packs', null, 6);
       final stats = Map<String, dynamic>.from(r['stats'] as Map? ?? {});
-      for (final pack in builtinPacks) {
-        final st = stats[pack.id];
-        if (st is Map) {
+      final likedLocal = (p.getStringList('localLikes:$mail') ?? []).toSet();
+      final pending = await SyncQueue.pending();
+      int pendingDownloads(String id) =>
+          pending.where((a) => a['type'] == 'download' && a['id'] == id && a['email'] == mail).length;
+      bool pendingLike(String id) =>
+          pending.any((a) => a['type'] == 'like' && a['id'] == id && a['email'] == mail);
+      void merge(StickerPack pack, Map? st) {
+        if (st != null) {
           pack.likes = (st['likes'] as num?)?.toInt() ?? 0;
           pack.downloads = (st['downloads'] as num?)?.toInt() ?? 0;
           pack.liked = st['liked'] == true;
         }
+        // O que ainda nao sincronizou continua valendo na tela.
+        if (pendingLike(pack.id) && likedLocal.contains(pack.id) && !pack.liked) {
+          pack.liked = true;
+          pack.likes++;
+        }
+        pack.downloads += pendingDownloads(pack.id);
+      }
+      for (final pack in builtinPacks) {
+        final st = stats[pack.id];
+        merge(pack, st is Map ? st : null);
       }
       final remote = (r['packs'] as List? ?? []).map((e) {
         final m = Map<String, dynamic>.from(e as Map);
-        return StickerPack(
+        final pack = StickerPack(
           id: m['id'] as String,
           name: m['name'] as String,
           category: (m['category'] ?? 'Da galera') as String,
@@ -262,14 +561,17 @@ class _HomeState extends State<Home> {
           downloads: (m['downloads'] as num?)?.toInt() ?? 0,
           liked: m['liked'] == true,
         );
+        merge(pack, {'likes': pack.likes, 'downloads': pack.downloads, 'liked': pack.liked});
+        return pack;
       }).toList();
       packs = [...remote, ...builtinPacks];
       notice = null;
+      await _saveKnownStats(p);
     } catch (e) {
       packs = List.of(builtinPacks);
-      notice = 'Servidor nao respondeu. Os pacotes do app continuam aqui; curtidas e pacotes da galera voltam quando ele ligar.';
+      notice = 'Modo offline: os pacotes do app estao todos aqui. Curtidas e pacotes da galera sincronizam quando o servidor ligar.';
     }
-    if (mounted) setState(() => loading = false);
+    if (mounted) setState(() {});
   }
 
   List<StickerPack> _loadMine(SharedPreferences p) {
@@ -320,17 +622,18 @@ class _HomeState extends State<Home> {
       pack.likes += pack.liked ? 1 : -1;
       if (pack.likes < 0) pack.likes = 0;
     });
-    try {
-      final r = await Api.call('POST', '/api/packs/${pack.id}/like');
-      setState(() {
-        pack.likes = (r['likes'] as num).toInt();
-        pack.liked = r['liked'] == true;
-      });
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('Curtida guardada aqui; o servidor confirma quando voltar.')));
-      }
+    // Curtida vale na hora e fica guardada no aparelho.
+    final p = await SharedPreferences.getInstance();
+    final mail = await LocalAccount.currentEmail();
+    final liked = (p.getStringList('localLikes:$mail') ?? []).toSet();
+    if (pack.liked) { liked.add(pack.id); } else { liked.remove(pack.id); }
+    await p.setStringList('localLikes:$mail', liked.toList());
+    await _saveKnownStats(p);
+    await SyncQueue.add({'type': 'like', 'id': pack.id, 'liked': pack.liked});
+    final synced = await SyncQueue.flush();
+    if (!synced && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Curtida guardada aqui; sincroniza quando o servidor voltar.')));
     }
   }
 
@@ -362,6 +665,7 @@ class _HomeState extends State<Home> {
               } else if (v == 'sair') {
                 final p = await SharedPreferences.getInstance();
                 await p.remove('token');
+                await p.remove('localEmail');
                 await p.remove('isOwner');
                 if (mounted) {
                   Navigator.pushReplacement(context, MaterialPageRoute(builder: (_) => const Gate()));
@@ -584,7 +888,8 @@ Future<void> addPackToWhatsApp(StickerPack pack) async {
     'packId': pack.id,
     'packName': 'WispSticker - ${pack.name}',
   });
-  try { await Api.call('POST', '/api/packs/${pack.id}/download'); } catch (_) {}
+  await SyncQueue.add({'type': 'download', 'id': pack.id});
+  await SyncQueue.flush();
 }
 
 /// Foto da pessoa vira figurinha quadrada 512x512.
@@ -678,7 +983,7 @@ class _PackPageState extends State<PackPage> {
               } catch (e) {
                 if (mounted) {
                   ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-                      content: Text('Nao deu: ${e.toString().replaceFirst('Exception: ', '')}')));
+                      content: Text(friendlyError(e))));
                 }
               } finally {
                 if (mounted) setState(() => busy = false);
@@ -728,23 +1033,20 @@ class _CreatePackState extends State<CreatePack> {
       final list = jsonDecode(raw) as List;
       list.add({'id': id, 'name': name.text.trim(), 'files': photos});
       await p.setString('myPacks', jsonEncode(list));
+      var msg = 'Pacote salvo so pra voce.';
       if (publish) {
-        final images = <String>[];
-        for (final f in photos) {
-          final png = await _photoSquarePng(f);
-          images.add('data:image/png;base64,${base64Encode(png)}');
-        }
-        await Api.call('POST', '/api/packs', {
-          'name': name.text.trim(), 'category': 'Da galera', 'images': images,
-        });
+        await SyncQueue.add({'type': 'publish', 'name': name.text.trim(), 'files': photos});
+        final synced = await SyncQueue.flush();
+        msg = synced
+            ? 'Pacote publicado pra todo mundo.'
+            : 'Pacote salvo aqui. Ele publica pra todo mundo quando o servidor ligar.';
       }
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-            content: Text(publish ? 'Pacote publicado pra todo mundo.' : 'Pacote salvo so pra voce.')));
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
         Navigator.pop(context, true);
       }
     } catch (e) {
-      setState(() => error = 'Nao deu: ${e.toString().replaceFirst('Exception: ', '')}');
+      setState(() => error = friendlyError(e));
     } finally {
       if (mounted) setState(() => busy = false);
     }
@@ -825,7 +1127,7 @@ class _OwnerPanelState extends State<OwnerPanel> {
         published = r['packs'] as List? ?? [];
       });
     } catch (e) {
-      setState(() => msg = e.toString().replaceFirst('Exception: ', ''));
+      setState(() => msg = friendlyError(e));
     }
   }
 
@@ -837,19 +1139,20 @@ class _OwnerPanelState extends State<OwnerPanel> {
     }
     setState(() { busy = true; msg = null; });
     try {
-      await Api.call('POST', '/api/packs', {
-        'name': name.text.trim(),
+      await SyncQueue.add({
+        'type': 'ownerPack', 'name': name.text.trim(),
         'category': category.text.trim().isEmpty ? 'Anime' : category.text.trim(),
-        'motif': motif,
-        'colors': colorPairs[colorIdx],
-        'phrases': lines,
+        'motif': motif, 'colors': colorPairs[colorIdx], 'phrases': lines,
       });
+      final synced = await SyncQueue.flush();
       name.clear();
       phrases.clear();
-      setState(() => msg = 'Pacote entrou no catalogo pra todo mundo.');
-      _load();
+      setState(() => msg = synced
+          ? 'Pacote entrou no catalogo pra todo mundo.'
+          : 'Pacote guardado aqui. Ele entra pra todo mundo quando o servidor ligar.');
+      if (synced) _load();
     } catch (e) {
-      setState(() => msg = e.toString().replaceFirst('Exception: ', ''));
+      setState(() => msg = friendlyError(e));
     } finally {
       if (mounted) setState(() => busy = false);
     }
@@ -913,8 +1216,12 @@ class _OwnerPanelState extends State<OwnerPanel> {
             trailing: IconButton(
               icon: const Icon(Icons.delete_outline, color: Colors.redAccent),
               onPressed: () async {
-                await Api.call('DELETE', '/api/owner/packs/${m['id']}');
-                _load();
+                try {
+                  await Api.call('DELETE', '/api/owner/packs/${m['id']}');
+                  _load();
+                } catch (e) {
+                  setState(() => msg = friendlyError(e));
+                }
               },
             ),
           );

@@ -56,7 +56,7 @@ const server = http.createServer(async (req, res) => {
   const p = url.pathname;
   const email = auth(req);
   try {
-    if (p === '/api/info') return send(res, 200, { app: 'WispSticker', version: '0.2.2', packs: db.packs.length });
+    if (p === '/api/info') return send(res, 200, { app: 'WispSticker', version: '0.2.3', packs: db.packs.length });
     if (p === '/api/register' && req.method === 'POST') {
       const b = await body(req);
       const em = String(b.email || '').trim().toLowerCase();
@@ -88,9 +88,11 @@ const server = http.createServer(async (req, res) => {
       if (!email) return send(res, 401, { error: 'Entra na conta primeiro.' });
       const id = likeM[1];
       db.stats[id] = db.stats[id] || { likes: 0, downloads: 0 };
+      const b = await body(req);
       const key = id + '|' + email;
-      if (db.likes[key]) { delete db.likes[key]; db.stats[id].likes = Math.max(0, db.stats[id].likes - 1); }
-      else { db.likes[key] = 1; db.stats[id].likes++; }
+      const want = typeof b.liked === 'boolean' ? b.liked : !db.likes[key];
+      if (want && !db.likes[key]) { db.likes[key] = 1; db.stats[id].likes++; }
+      if (!want && db.likes[key]) { delete db.likes[key]; db.stats[id].likes = Math.max(0, db.stats[id].likes - 1); }
       save();
       return send(res, 200, { likes: db.stats[id].likes, liked: !!db.likes[key] });
     }
