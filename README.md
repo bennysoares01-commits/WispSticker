@@ -1,6 +1,6 @@
 # WispSticker
 
-Versao 0.2.3 - pacotes de figurinhas pra galera, by Benny.
+Versao 0.2.4 - pacotes de figurinhas pra galera, by Benny.
 
 Catalogo expandido: 85 pacotes e 1020 figurinhas - 35 de animes
 variados, 12 dos meses do ano, fofas, animais, zoeira, frases,

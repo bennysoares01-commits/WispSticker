@@ -123,9 +123,9 @@ class Api {
 /// O app inteiro funciona com ela, mesmo sem servidor.
 class LocalAccount {
   static String _hash(String salt, String password) {
-    var bytes = utf8.encode('$salt:$password');
+    List<int> bytes = utf8.encode('$salt:$password');
     for (var i = 0; i < 10000; i++) {
-      bytes = sha256.convert(bytes).bytes;
+      bytes = Uint8List.fromList(sha256.convert(bytes).bytes);
     }
     return base64Encode(bytes);
   }

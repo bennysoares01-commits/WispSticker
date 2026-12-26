@@ -56,7 +56,7 @@ const server = http.createServer(async (req, res) => {
   const p = url.pathname;
   const email = auth(req);
   try {
-    if (p === '/api/info') return send(res, 200, { app: 'WispSticker', version: '0.2.3', packs: db.packs.length });
+    if (p === '/api/info') return send(res, 200, { app: 'WispSticker', version: '0.2.4', packs: db.packs.length });
     if (p === '/api/register' && req.method === 'POST') {
       const b = await body(req);
       const em = String(b.email || '').trim().toLowerCase();
